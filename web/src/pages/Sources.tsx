@@ -6,7 +6,8 @@
 // of a type, with links from its foreign keys), previewed before they
 // run, run by hand or on a schedule as background jobs, and named
 // queries (a trigger and a SELECT with blanks) that answer a question
-// live. Administrators.
+// live. Administrators. The sources are a rail on the left; the one
+// chosen fills the right: its mappings, its queries, its settings.
 import { useEffect, useRef, useState } from "react";
 import Card from "../components/Card";
 // @ts-expect-error JSX module
@@ -530,13 +531,39 @@ function QueryForm({ initial, onSave, onCancel }: { initial?: NamedQuery; onSave
   );
 }
 
+/** Where a source points, in one line. */
+function target(s: DataSource): string {
+  if (s.kind in PORTS) return `${s.host}:${s.port}/${s.database}`;
+  if (s.kind === "odbc" && s.dsn) return `DSN ${s.dsn}`;
+  if (s.kind === "odbc" && s.driver) return `${s.driver} · ${s.host}:${s.port}/${s.database}`;
+  return s.location;
+}
+
+/** The state of a source's syncs: the worst of its mappings' last runs. */
+function health(s: DataSource): { tone: "danger" | "success" | "warn" | "none"; last: string | null } {
+  let last: string | null = null;
+  let tone: "danger" | "success" | "warn" | "none" = "none";
+  for (const m of s.mappings) {
+    if (m.last_run_at && (!last || m.last_run_at > last)) last = m.last_run_at;
+    if (m.last_status.startsWith("failed")) tone = "danger";
+    else if (m.last_status === "cancelled" && tone !== "danger") tone = "warn";
+    else if (m.last_status === "ok" && tone === "none") tone = "success";
+  }
+  return { tone, last };
+}
+
+type Tab = "mappings" | "queries" | "settings";
+
 export default function Sources() {
   const confirm = useConfirm();
   const [sources, setSources] = useState<DataSource[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<number | null>(null);
+  // What the right pane shows: a source (by id), or the form of a new one
+  // (with a kind chosen on the empty state).
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [adding, setAdding] = useState<null | { kind?: string }>(null);
+  const [tab, setTab] = useState<Tab>("mappings");
   // The connection test of a source, shown beside its button: running,
   // or the last result.
   const [tests, setTests] = useState<Record<number, "busy" | { ok: true; ms: number } | { ok: false; error: string }>>({});
@@ -556,8 +583,11 @@ export default function Sources() {
 
   const load = async () => {
     try {
-      setSources((await listSources()).sources);
+      const list = (await listSources()).sources;
+      setSources(list);
       setError(null);
+      // Keep the selection; the first source when there is none yet.
+      setSelectedId((id) => (id !== null && list.some((s) => s.id === id) ? id : (list[0]?.id ?? null)));
     } catch (e: unknown) {
       setSources([]);
       setError(e instanceof Error ? e.message : String(e));
@@ -567,16 +597,35 @@ export default function Sources() {
     void load();
   }, []);
 
-  const run = async (f: () => Promise<unknown>, done?: string) => {
+  const run = async (f: () => Promise<unknown>, done?: string): Promise<boolean> => {
     try {
       await f();
       setError(null);
       if (done) setInfo(done);
       await load();
+      return true;
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : String(e));
+      return false;
     }
   };
+
+  const select = (id: number) => {
+    setSelectedId(id);
+    setAdding(null);
+  };
+  // Whatever was open belongs to the source that was shown: a change of
+  // source (chosen, created, or the next one after a deletion) starts clean.
+  useEffect(() => {
+    setTab("mappings");
+    setMappingFor(null);
+    setQueryFor(null);
+    setPreview(null);
+    setTrying(null);
+  }, [selectedId]);
+
+  const selected = sources?.find((s) => s.id === selectedId) ?? null;
+  const tested = selected ? tests[selected.id] : undefined;
 
   return (
     <>
@@ -588,262 +637,366 @@ export default function Sources() {
           </p>
         </div>
         {!adding && (
-          <button className="btn-primary" onClick={() => setAdding(true)}>
+          <button className="btn-primary" onClick={() => setAdding({})}>
             {t("Ajouter une source")}
           </button>
         )}
       </div>
       {error && <div className="error-banner">{error}</div>}
-      {info && <div className="info-banner">{info}</div>}
+      {info && <div className="success-banner" role="status">{info}</div>}
 
-      {adding && (
-        <Card title={t("Nouvelle source")}>
-          <SourceForm onSave={(p) => run(() => createSource(p), t("Source enregistrée.")).then(() => setAdding(false))} onCancel={() => setAdding(false)} />
-        </Card>
-      )}
-
-      {sources === null ? (
-        <p className="muted">{t("Chargement…")}</p>
-      ) : sources.length === 0 && !adding ? (
-        <p className="muted">{t("Aucune source pour l'instant.")}</p>
-      ) : (
-        sources.map((s) => (
-          <Card
-            key={s.id}
-            title={
-              <span>
-                {s.name} <span className="badge">{s.kind}</span>
-              </span>
-            }
-            subtitle={s.kind in PORTS ? `${s.host}:${s.port}/${s.database}` : s.kind === "odbc" && s.dsn ? `DSN ${s.dsn}` : s.kind === "odbc" && s.driver ? `${s.driver} · ${s.host}:${s.port}/${s.database}` : s.location}
-            actions={
-              <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                {((r) =>
-                  r === "busy" ? (
-                    <span className="badge" role="status">{t("Test en cours… (jusqu'à {n} s)", { n: s.timeout_secs })}</span>
-                  ) : r?.ok ? (
-                    <span className="badge badge-success" role="status">{t("Connexion réussie ({ms} ms)", { ms: r.ms })}</span>
-                  ) : r ? (
-                    <span className="badge badge-danger" role="status">{t("Échec : {error}", { error: r.error })}</span>
-                  ) : null)(tests[s.id])}
-                <button className="btn-ghost" disabled={tests[s.id] === "busy"} onClick={() => void test(s)}>
-                  {t("Tester")}
-                </button>
-                <button className="btn-ghost" onClick={() => setEditing(editing === s.id ? null : s.id)}>
-                  {t("Modifier")}
-                </button>
-                <button className="btn-ghost" onClick={() => setMappingFor({ source: s })}>
-                  {t("Ajouter un mapping")}
-                </button>
-                <button className="btn-ghost" onClick={() => setQueryFor({ source: s })}>
-                  {t("Ajouter une requête")}
-                </button>
+      <div className="sources-layout">
+        <nav className="sources-rail" aria-label={t("Sources")}>
+          {sources === null ? (
+            <p className="muted">{t("Chargement…")}</p>
+          ) : sources.length === 0 ? (
+            <p className="muted" style={{ padding: 12 }}>{t("Aucune source pour l'instant.")}</p>
+          ) : (
+            sources.map((s) => {
+              const h = health(s);
+              return (
                 <button
-                  className="btn-ghost"
-                  onClick={async () => {
-                    if (await confirm({ title: t("Supprimer la source ?"), message: s.name, danger: true })) void run(() => deleteSource(s.id));
-                  }}
+                  key={s.id}
+                  type="button"
+                  className={`source-row${s.id === selectedId && !adding ? " source-row-active" : ""}`}
+                  aria-current={s.id === selectedId && !adding ? "true" : undefined}
+                  onClick={() => select(s.id)}
                 >
-                  {t("Supprimer")}
+                  <span className="source-row-head">
+                    <strong>{s.name}</strong>
+                    <span className="badge">{s.kind}</span>
+                  </span>
+                  <span className="source-row-target">{target(s)}</span>
+                  <span className="source-row-sync muted">
+                    <span className={`health-dot health-${h.tone}`} aria-hidden="true" />
+                    {h.last ? t("Synchronisée le {when}", { when: h.last.slice(0, 16).replace("T", " ") }) : s.mappings.length > 0 ? t("Jamais synchronisée") : t("Aucun mapping")}
+                    {h.tone === "danger" ? ` · ${t("Échec")}` : h.tone === "warn" ? ` · ${t("Arrêtée")}` : ""}
+                  </span>
                 </button>
-              </span>
-            }
-          >
-            {editing === s.id && <SourceForm initial={s} onSave={(p) => run(() => updateSource(s.id, p), t("Source enregistrée.")).then(() => setEditing(null))} onCancel={() => setEditing(null)} />}
-            {mappingFor?.source.id === s.id && (
-              <MappingForm
-                source={s}
-                initial={mappingFor.mapping}
+              );
+            })
+          )}
+        </nav>
+
+        <section className="sources-detail">
+          {adding ? (
+            <Card title={t("Nouvelle source")}>
+              <SourceForm
+                initial={adding.kind ? ({ kind: adding.kind } as DataSource) : undefined}
                 onSave={(p) =>
-                  run(() => (mappingFor.mapping ? updateMapping(s.id, mappingFor.mapping.id, p) : createMapping(s.id, p)), t("Mapping enregistré.")).then(() => setMappingFor(null))
+                  run(async () => {
+                    const created = await createSource(p);
+                    setSelectedId(created.id);
+                  }, t("Source enregistrée.")).then((ok) => { if (ok) setAdding(null); })
                 }
-                onCancel={() => setMappingFor(null)}
+                onCancel={() => setAdding(null)}
               />
-            )}
-            {s.mappings.length === 0 ? (
-              <p className="muted">{t("Aucun mapping : ajoutez-en un pour transformer une table en fiches.")}</p>
-            ) : (
+            </Card>
+          ) : sources !== null && sources.length === 0 ? (
+            <Card title={t("Connectez votre première source")}>
+              <p className="muted">{t("Une source se connecte une fois ; ses mappings transforment ensuite ses tables en fiches, et ses requêtes nommées répondent en direct aux questions.")}</p>
+              <div className="source-starters">
+                <button type="button" className="btn-outline" onClick={() => setAdding({ kind: "csv" })}>
+                  {t("Un fichier CSV")}
+                </button>
+                <button type="button" className="btn-outline" onClick={() => setAdding({ kind: "sqlserver" })}>
+                  {t("Une base SQL Server, PostgreSQL ou MySQL")}
+                </button>
+                <button type="button" className="btn-outline" onClick={() => setAdding({ kind: "odbc" })}>
+                  {t("Une base par ODBC (OpenEdge, …)")}
+                </button>
+              </div>
+            </Card>
+          ) : selected ? (
+            <>
+              <header className="source-head">
+                <div>
+                  <h2 className="source-title">
+                    {selected.name} <span className="badge">{selected.kind}</span>
+                  </h2>
+                  <p className="muted source-target">{target(selected)}</p>
+                </div>
+                <div className="source-actions">
+                  {tested === "busy" ? (
+                    <span className="badge" role="status">{t("Test en cours… (jusqu'à {n} s)", { n: selected.timeout_secs })}</span>
+                  ) : tested?.ok ? (
+                    <span className="badge badge-success" role="status">{t("Connexion réussie ({ms} ms)", { ms: tested.ms })}</span>
+                  ) : tested ? (
+                    <span className="badge badge-danger" role="status">{t("Échec : {error}", { error: tested.error })}</span>
+                  ) : null}
+                  <button className="btn-ghost" disabled={tests[selected.id] === "busy"} onClick={() => void test(selected)}>
+                    {t("Tester")}
+                  </button>
+                  <button className="btn-ghost" onClick={() => setTab("settings")}>
+                    {t("Modifier")}
+                  </button>
+                  <button
+                    className="btn-danger"
+                    onClick={async () => {
+                      if (await confirm({ title: t("Supprimer la source ?"), message: selected.name, danger: true })) void run(() => deleteSource(selected.id));
+                    }}
+                  >
+                    {t("Supprimer")}
+                  </button>
+                </div>
+              </header>
+
+              <div className="source-tabs" role="tablist">
+                {(
+                  [
+                    ["mappings", t("Mappings ({n})", { n: selected.mappings.length })],
+                    ["queries", t("Requêtes nommées ({n})", { n: (selected.queries ?? []).length })],
+                    ["settings", t("Réglages")],
+                  ] as [Tab, string][]
+                ).map(([k, label]) => (
+                  <button key={k} type="button" role="tab" aria-selected={tab === k} className={`source-tab${tab === k ? " source-tab-active" : ""}`} onClick={() => setTab(k)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {tab === "mappings" && (
+                <Card
+                  title={t("Mappings")}
+                  subtitle={t("Une table (ou un SELECT) devient des fiches d'un type ; une synchronisation les tient à jour.")}
+                  actions={
+                    <button className="btn-ghost" onClick={() => setMappingFor({ source: selected })}>
+                      {t("Ajouter un mapping")}
+                    </button>
+                  }
+                >
+                  {mappingFor?.source.id === selected.id && (
+                    <MappingForm
+                      key={mappingFor.mapping?.id ?? "new"}
+                      source={selected}
+                      initial={mappingFor.mapping}
+                      onSave={(p) =>
+                        run(() => (mappingFor.mapping ? updateMapping(selected.id, mappingFor.mapping.id, p) : createMapping(selected.id, p)), t("Mapping enregistré.")).then((ok) => { if (ok) setMappingFor(null); })
+                      }
+                      onCancel={() => setMappingFor(null)}
+                    />
+                  )}
+                  {selected.mappings.length === 0 ? (
+                    <p className="muted">{t("Aucun mapping : ajoutez-en un pour transformer une table en fiches.")}</p>
+                  ) : (
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Mapping</th>
+                          <th>Table</th>
+                          <th>Sheet type</th>
+                          <th>{t("Dernière synchronisation")}</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selected.mappings.map((m) => (
+                          <tr key={m.id}>
+                            <td>
+                              <strong>{m.name}</strong>
+                              {m.schedule_minutes > 0 && <span className="muted"> · {t("toutes les {n} min", { n: m.schedule_minutes })}</span>}
+                            </td>
+                            <td>
+                              <code>{m.from}</code>
+                            </td>
+                            <td>{m.concept_type}</td>
+                            <td>
+                              <SyncStatus m={m} />
+                            </td>
+                            <td style={{ whiteSpace: "nowrap" }}>
+                              <button className="btn-ghost" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
+                                {t("Aperçu")}
+                              </button>
+                              <button className="btn-ghost" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
+                                {t("Synchroniser")}
+                              </button>
+                              <button
+                                className="btn-ghost"
+                                onClick={async () => {
+                                  const filter = { concept_type: m.concept_type, source: `${selected.name}/${m.name}` };
+                                  const count = (await deleteConceptsBy(filter, true).catch(() => ({ matched: 0 }))).matched;
+                                  if (
+                                    await confirm({
+                                      title: t("Supprimer les fiches de ce mapping ?"),
+                                      message: t("{n} fiches de type {type} venues de ce mapping seront supprimées avec leurs liens. Le mapping reste ; une synchronisation les recrée.", { n: count, type: m.concept_type }),
+                                      danger: true,
+                                    })
+                                  )
+                                    void run(() => deleteConceptsBy(filter), t("Fiches supprimées."));
+                                }}
+                              >
+                                {t("Supprimer les fiches")}
+                              </button>
+                              <button className="btn-ghost" onClick={() => setMappingFor({ source: selected, mapping: m })}>
+                                {t("Modifier")}
+                              </button>
+                              <button
+                                className="btn-ghost"
+                                onClick={async () => {
+                                  if (await confirm({ title: t("Supprimer le mapping ?"), message: m.name, danger: true })) void run(() => deleteMapping(selected.id, m.id));
+                                }}
+                              >
+                                {t("Supprimer")}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Card>
+              )}
+
+              {tab === "queries" && (
+                <Card
+                  title={t("Requêtes nommées")}
+                  subtitle={t("Une question qui correspond au déclencheur lance le SELECT en direct ; ses lignes rejoignent la réponse.")}
+                  actions={
+                    <button className="btn-ghost" onClick={() => setQueryFor({ source: selected })}>
+                      {t("Ajouter une requête")}
+                    </button>
+                  }
+                >
+                  {queryFor?.source.id === selected.id && (
+                    <QueryForm
+                      key={queryFor.query?.id ?? "new"}
+                      initial={queryFor.query}
+                      onSave={(p) =>
+                        run(() => (queryFor.query ? updateNamedQuery(selected.id, queryFor.query.id, p) : createNamedQuery(selected.id, p)), t("Requête enregistrée.")).then((ok) => { if (ok) setQueryFor(null); })
+                      }
+                      onCancel={() => setQueryFor(null)}
+                    />
+                  )}
+                  {(selected.queries ?? []).length === 0 ? (
+                    <p className="muted">{t("Aucune requête nommée : ajoutez-en une pour répondre en direct depuis cette source.")}</p>
+                  ) : (
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>{t("Requête nommée")}</th>
+                          <th>{t("Déclencheur")}</th>
+                          <th>SQL</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selected.queries.map((q) => (
+                          <tr key={q.id} className={q.enabled ? "" : "muted"}>
+                            <td>
+                              <strong>{q.name}</strong>
+                              {q.admin_only && <span className="badge"> {t("admin")}</span>}
+                              {!q.enabled && <span className="muted"> · {t("désactivée")}</span>}
+                            </td>
+                            <td>
+                              <code>{q.trigger}</code>
+                            </td>
+                            <td>
+                              <code>{q.sql}</code>
+                            </td>
+                            <td style={{ whiteSpace: "nowrap" }}>
+                              <button className="btn-ghost" onClick={() => setTrying({ source: selected.id, query: q, question: "" })}>
+                                {t("Essayer")}
+                              </button>
+                              <button className="btn-ghost" onClick={() => setQueryFor({ source: selected, query: q })}>
+                                {t("Modifier")}
+                              </button>
+                              <button
+                                className="btn-ghost"
+                                onClick={async () => {
+                                  if (await confirm({ title: t("Supprimer la requête ?"), message: q.name, danger: true })) void run(() => deleteNamedQuery(selected.id, q.id));
+                                }}
+                              >
+                                {t("Supprimer")}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </Card>
+              )}
+
+              {tab === "settings" && (
+                <Card title={t("Réglages")}>
+                  <SourceForm
+                    key={selected.id}
+                    initial={selected}
+                    onSave={(p) =>
+                      run(() => updateSource(selected.id, p), t("Source enregistrée.")).then((ok) => {
+                        if (!ok) return;
+                        // The last test spoke of the settings before this save.
+                        setTests((x) => ({ ...x, [selected.id]: undefined as unknown as "busy" }));
+                        setTab("mappings");
+                      })
+                    }
+                    onCancel={() => setTab("mappings")}
+                  />
+                </Card>
+              )}
+            </>
+          ) : null}
+
+          {trying && (
+            <Card title={t("Essayer : {name}", { name: trying.query.name })} actions={<button className="btn-ghost" onClick={() => setTrying(null)}>{t("Fermer")}</button>}>
+              <form
+                style={{ display: "flex", gap: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    const result = await tryNamedQuery(trying.source, trying.query.id, trying.question);
+                    setTrying((x) => (x ? { ...x, result } : x));
+                  });
+                }}
+              >
+                <input aria-label={t("Question")} style={{ flex: 1 }} value={trying.question} onChange={(e) => setTrying({ ...trying, question: e.target.value, result: undefined })} placeholder={t("Une question comme un utilisateur la poserait")} />
+                <button className="btn-primary" type="submit">
+                  {t("Essayer")}
+                </button>
+              </form>
+              {trying.result && !trying.result.matched && <p className="muted">{t("Le déclencheur ne correspond pas à cette question.")}</p>}
+              {trying.result?.matched && (
+                <>
+                  <p>
+                    <code>{trying.result.sql}</code>
+                  </p>
+                  <pre className="code-block">{trying.result.context}</pre>
+                </>
+              )}
+            </Card>
+          )}
+
+          {preview && (
+            <Card title={t("Aperçu : {name}", { name: preview.mapping })} actions={<button className="btn-ghost" onClick={() => setPreview(null)}>{t("Fermer")}</button>}>
+              <p className="muted">
+                {t("{sheets} fiche(s), {links} lien(s), {skipped} ligne(s) sans clé, sur les 50 premières lignes.", {
+                  sheets: preview.data.sheets.length,
+                  links: preview.data.links,
+                  skipped: preview.data.skipped,
+                })}
+              </p>
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Mapping</th>
-                    <th>Table</th>
-                    <th>Sheet type</th>
-                    <th>{t("Dernière synchronisation")}</th>
-                    <th />
+                    {preview.data.columns.map((c) => (
+                      <th key={c.name}>{c.name}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {s.mappings.map((m) => (
-                    <tr key={m.id}>
-                      <td>
-                        <strong>{m.name}</strong>
-                        {m.schedule_minutes > 0 && <span className="muted"> · {t("toutes les {n} min", { n: m.schedule_minutes })}</span>}
-                      </td>
-                      <td>
-                        <code>{m.from}</code>
-                      </td>
-                      <td>{m.concept_type}</td>
-                      <td>
-                        <SyncStatus m={m} />
-                      </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <button className="btn-ghost" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(s.id, m.id) }))}>
-                          {t("Aperçu")}
-                        </button>
-                        <button className="btn-ghost" onClick={() => run(() => runMapping(s.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
-                          {t("Synchroniser")}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          onClick={async () => {
-                            const filter = { concept_type: m.concept_type, source: `${s.name}/${m.name}` };
-                            const count = (await deleteConceptsBy(filter, true).catch(() => ({ matched: 0 }))).matched;
-                            if (
-                              await confirm({
-                                title: t("Supprimer les fiches de ce mapping ?"),
-                                message: t("{n} fiches de type {type} venues de ce mapping seront supprimées avec leurs liens. Le mapping reste ; une synchronisation les recrée.", { n: count, type: m.concept_type }),
-                                danger: true,
-                              })
-                            )
-                              void run(() => deleteConceptsBy(filter), t("Fiches supprimées."));
-                          }}
-                        >
-                          {t("Supprimer les fiches")}
-                        </button>
-                        <button className="btn-ghost" onClick={() => setMappingFor({ source: s, mapping: m })}>
-                          {t("Modifier")}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          onClick={async () => {
-                            if (await confirm({ title: t("Supprimer le mapping ?"), message: m.name, danger: true })) void run(() => deleteMapping(s.id, m.id));
-                          }}
-                        >
-                          {t("Supprimer")}
-                        </button>
-                      </td>
+                  {preview.data.rows.slice(0, 10).map((r, i) => (
+                    <tr key={i}>
+                      {r.map((v, j) => (
+                        <td key={j}>{v === null ? "" : String(v)}</td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>
               </table>
-            )}
-            {queryFor?.source.id === s.id && (
-              <QueryForm
-                initial={queryFor.query}
-                onSave={(p) =>
-                  run(() => (queryFor.query ? updateNamedQuery(s.id, queryFor.query.id, p) : createNamedQuery(s.id, p)), t("Requête enregistrée.")).then(() => setQueryFor(null))
-                }
-                onCancel={() => setQueryFor(null)}
-              />
-            )}
-            {(s.queries ?? []).length > 0 && (
-              <table className="table" style={{ marginTop: 12 }}>
-                <thead>
-                  <tr>
-                    <th>{t("Requête nommée")}</th>
-                    <th>{t("Déclencheur")}</th>
-                    <th>SQL</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {s.queries.map((q) => (
-                    <tr key={q.id} className={q.enabled ? "" : "muted"}>
-                      <td>
-                        <strong>{q.name}</strong>
-                        {q.admin_only && <span className="badge"> {t("admin")}</span>}
-                        {!q.enabled && <span className="muted"> · {t("désactivée")}</span>}
-                      </td>
-                      <td>
-                        <code>{q.trigger}</code>
-                      </td>
-                      <td>
-                        <code>{q.sql}</code>
-                      </td>
-                      <td style={{ whiteSpace: "nowrap" }}>
-                        <button className="btn-ghost" onClick={() => setTrying({ source: s.id, query: q, question: "" })}>
-                          {t("Essayer")}
-                        </button>
-                        <button className="btn-ghost" onClick={() => setQueryFor({ source: s, query: q })}>
-                          {t("Modifier")}
-                        </button>
-                        <button
-                          className="btn-ghost"
-                          onClick={async () => {
-                            if (await confirm({ title: t("Supprimer la requête ?"), message: q.name, danger: true })) void run(() => deleteNamedQuery(s.id, q.id));
-                          }}
-                        >
-                          {t("Supprimer")}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Card>
-        ))
-      )}
-
-      {trying && (
-        <Card title={t("Essayer : {name}", { name: trying.query.name })} actions={<button className="btn-ghost" onClick={() => setTrying(null)}>{t("Fermer")}</button>}>
-          <form
-            style={{ display: "flex", gap: 8 }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void run(async () => {
-                const result = await tryNamedQuery(trying.source, trying.query.id, trying.question);
-                setTrying((x) => (x ? { ...x, result } : x));
-              });
-            }}
-          >
-            <input aria-label={t("Question")} style={{ flex: 1 }} value={trying.question} onChange={(e) => setTrying({ ...trying, question: e.target.value, result: undefined })} placeholder={t("Une question comme un utilisateur la poserait")} />
-            <button className="btn-primary" type="submit">
-              {t("Essayer")}
-            </button>
-          </form>
-          {trying.result && !trying.result.matched && <p className="muted">{t("Le déclencheur ne correspond pas à cette question.")}</p>}
-          {trying.result?.matched && (
-            <>
-              <p>
-                <code>{trying.result.sql}</code>
-              </p>
-              <pre className="code-block">{trying.result.context}</pre>
-            </>
+            </Card>
           )}
-        </Card>
-      )}
-
-      {preview && (
-        <Card title={t("Aperçu : {name}", { name: preview.mapping })} actions={<button className="btn-ghost" onClick={() => setPreview(null)}>{t("Fermer")}</button>}>
-          <p className="muted">
-            {t("{sheets} fiche(s), {links} lien(s), {skipped} ligne(s) sans clé, sur les 50 premières lignes.", {
-              sheets: preview.data.sheets.length,
-              links: preview.data.links,
-              skipped: preview.data.skipped,
-            })}
-          </p>
-          <table className="table">
-            <thead>
-              <tr>
-                {preview.data.columns.map((c) => (
-                  <th key={c.name}>{c.name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {preview.data.rows.slice(0, 10).map((r, i) => (
-                <tr key={i}>
-                  {r.map((v, j) => (
-                    <td key={j}>{v === null ? "" : String(v)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+        </section>
+      </div>
     </>
   );
 }

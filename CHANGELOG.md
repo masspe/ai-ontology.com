@@ -83,6 +83,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The Sources page is a master–detail: the sources as a rail on the
+  left (kind, target, a health dot and the last sync), the chosen one on
+  the right with its connection test, its mappings, its named queries
+  and its settings as tabs; an empty store offers the first source by
+  kind (a CSV file, a SQL database, ODBC).
 - The container image is built with the SQL Server and PostgreSQL
   drivers (`--build-arg FEATURES=…`); ODBC stays a build by hand.
 - The SQL Server connector asks the engine for no more rows than the cap

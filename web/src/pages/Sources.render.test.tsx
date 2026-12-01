@@ -62,8 +62,9 @@ describe("Sources page", () => {
   it("lists the sources with their mappings and tests a connection", async () => {
     m.testSource.mockResolvedValue({ ok: true, ms: 12 });
     renderPage(<Sources />);
-    expect(await screen.findByText("erp")).toBeInTheDocument();
-    expect(screen.getByText("db.example:1433/erp")).toBeInTheDocument();
+    expect((await screen.findAllByText("erp")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("db.example:1433/erp")).toHaveLength(2);
+    expect(screen.getByRole("navigation", { name: "Sources" })).toHaveTextContent("Synchronisée le 2026-11-20 10:30");
     expect(screen.getByText("orders")).toBeInTheDocument();
     expect(screen.getByText(/toutes les 30 min/)).toBeInTheDocument();
     expect(screen.getByText("OK")).toHaveClass("badge-success");
@@ -88,7 +89,7 @@ describe("Sources page", () => {
   it("adds a database by host, the port following the engine", async () => {
     m.createSource.mockResolvedValue({ ...source, id: 3, name: "pg", kind: "postgres", port: 5432 });
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une source" }));
     expect(screen.queryByLabelText("Host")).toBeNull();
     fireEvent.change(screen.getByLabelText("Source name"), { target: { value: "pg" } });
@@ -110,7 +111,7 @@ describe("Sources page", () => {
     m.previewMapping.mockResolvedValue({ columns: [{ name: "id", data_type: "int" }], rows: [[1], [2]], sheets: [{ name: "1", description: "", properties: {} }], links: 0, skipped: 1 });
     m.runMapping.mockResolvedValue({ job: 7 });
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
 
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une source" }));
     fireEvent.change(screen.getByLabelText("Source name"), { target: { value: "files" } });
@@ -176,7 +177,8 @@ describe("Sources page", () => {
     m.updateNamedQuery.mockResolvedValue({});
     m.tryNamedQuery.mockResolvedValueOnce({ matched: false }).mockResolvedValueOnce({ matched: true, sql: "SELECT * FROM tickets WHERE id = '12'", context: "id | title\n12 | Printer" });
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
+    fireEvent.click(screen.getByRole("tab", { name: "Requêtes nommées (1)" }));
     expect(screen.getByText("ticket")).toBeInTheDocument();
     expect(screen.getByText("désactivée", { exact: false })).toBeInTheDocument();
 
@@ -189,7 +191,8 @@ describe("Sources page", () => {
     await waitFor(() => expect(m.createNamedQuery).toHaveBeenCalledWith(1, expect.objectContaining({ name: "client", trigger: "client (?P<name>\\w+)", sql: "SELECT * FROM c WHERE name = {name}", admin_only: true, enabled: true, max_rows: 20 })));
     expect(await screen.findByText("Requête enregistrée.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[2]);
+    // The header's Modifier opens the settings; the row's edits the query.
+    fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[1]);
     fireEvent.click(screen.getByLabelText("Activée"));
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(m.updateNamedQuery).toHaveBeenCalledWith(1, 1, expect.objectContaining({ name: "ticket", enabled: true })));
@@ -225,6 +228,27 @@ describe("Sources page", () => {
     expect(screen.getByText(/10 lignes lues : 7 fiches créées, 1 mises à jour, 0 inchangées, 3 liens · 2 lignes sans clé ignorées · 4 doublons fusionnés/)).toBeInTheDocument();
   });
 
+  it("guides the first source from the empty state, with the kind chosen", async () => {
+    m.listSources.mockResolvedValue({ sources: [] });
+    m.createSource.mockResolvedValue({ ...source, id: 9, name: "first", kind: "csv" });
+    renderPage(<Sources />);
+    expect(await screen.findByText("Connectez votre première source")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Une base par ODBC (OpenEdge, …)" }));
+    expect(screen.getByLabelText("Type")).toHaveValue("odbc");
+    fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    fireEvent.click(screen.getByRole("button", { name: "Un fichier CSV" }));
+    expect(screen.getByLabelText("Type")).toHaveValue("csv");
+    fireEvent.change(screen.getByLabelText("Source name"), { target: { value: "first" } });
+    fireEvent.change(screen.getByLabelText("File path or HTTPS URL"), { target: { value: "/data/first.csv" } });
+    m.listSources.mockResolvedValue({ sources: [{ ...source, id: 9, name: "first", kind: "csv", location: "/data/first.csv", mappings: [], queries: [] }] });
+    fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(m.createSource).toHaveBeenCalledWith(expect.objectContaining({ name: "first", kind: "csv", location: "/data/first.csv" })));
+    // The new source is selected, with nothing mapped yet.
+    expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("first");
+    expect(screen.getByText("Aucun mapping : ajoutez-en un pour transformer une table en fiches.")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Sources" })).toHaveTextContent("Aucun mapping");
+  });
+
   it("shows the listing error and the empty state", async () => {
     m.listSources.mockRejectedValueOnce(new Error("data sources are for administrators"));
     const { unmount } = renderPage(<Sources />);
@@ -238,9 +262,10 @@ describe("Sources page", () => {
   it("edits a source field by field, an ODBC string, and gives up without saving", async () => {
     m.updateSource.mockResolvedValue({});
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     const edit = () => fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[0]);
     edit();
+    expect(screen.getByRole("tab", { name: "Réglages" })).toHaveAttribute("aria-selected", "true");
     fireEvent.change(screen.getByLabelText("Host"), { target: { value: "db2.example" } });
     fireEvent.change(screen.getByLabelText("Port"), { target: { value: "1444" } });
     fireEvent.change(screen.getByLabelText("Database"), { target: { value: "erp2" } });
@@ -275,10 +300,11 @@ describe("Sources page", () => {
     expect(screen.getByLabelText("Connection string")).toHaveValue("Driver={x};Server=db.example;");
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     expect(screen.queryByLabelText("Source name")).toBeNull();
-    // The same button closes the form it opened.
-    edit();
+    expect(screen.getByRole("tab", { name: "Mappings (1)" })).toHaveAttribute("aria-selected", "true");
+    // The tabs open and close the form too.
+    fireEvent.click(screen.getByRole("tab", { name: "Réglages" }));
     expect(screen.getByLabelText("Source name")).toBeInTheDocument();
-    edit();
+    fireEvent.click(screen.getByRole("tab", { name: "Mappings (1)" }));
     expect(screen.queryByLabelText("Source name")).toBeNull();
     expect(m.updateSource).toHaveBeenCalledTimes(1);
 
@@ -299,8 +325,12 @@ describe("Sources page", () => {
     });
     m.createSource.mockResolvedValue({});
     const { container } = renderPage(<Sources />);
-    expect(await screen.findByText("DSN erp-live")).toBeInTheDocument();
+    expect(await screen.findAllByText("DSN erp-live")).toHaveLength(2);
     expect(screen.getByText("OE · h:20931/d")).toBeInTheDocument();
+    // Picking the other source in the rail changes the right pane.
+    fireEvent.click(screen.getByRole("button", { name: /by-driver/ }));
+    expect(screen.getAllByText("OE · h:20931/d")).toHaveLength(2);
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("by-driver");
 
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une source" }));
     fireEvent.change(screen.getByLabelText("Source name"), { target: { value: "erp" } });
@@ -331,7 +361,7 @@ describe("Sources page", () => {
   it("says when the server lists no ODBC driver, or cannot be asked", async () => {
     m.odbcCatalog.mockRejectedValueOnce(new Error("down"));
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une source" }));
     fireEvent.change(screen.getByLabelText("Type"), { target: { value: "odbc" } });
     expect(await screen.findByText(/ne liste aucun pilote ODBC/)).toBeInTheDocument();
@@ -340,7 +370,7 @@ describe("Sources page", () => {
   it("sends a CSV of this computer to the server and takes its path", async () => {
     m.uploadSourceFile.mockResolvedValue({ path: "C:/data/source-files/clients.csv", bytes: 10 });
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une source" }));
     const file = new File(["code,name\n"], "clients.csv", { type: "text/csv" });
     fireEvent.change(screen.getByTestId("csv-file"), { target: { files: [file] } });
@@ -363,7 +393,7 @@ describe("Sources page", () => {
     });
     m.updateMapping.mockResolvedValue({});
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[1]);
     await screen.findByLabelText("Mapping name");
     const pk = await screen.findByRole("button", { name: /pk: tbl, id/ });
@@ -382,7 +412,7 @@ describe("Sources page", () => {
   it("deletes a mapping's sheets after a count and a confirmation", async () => {
     m.deleteConceptsBy.mockImplementation(async (_f: unknown, dryRun?: boolean) => ({ matched: 42, deleted: dryRun ? 0 : 42, relations: 0, missing: [] }));
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getByRole("button", { name: "Supprimer les fiches" }));
     await screen.findByRole("dialog");
     expect(screen.getByText(/42 fiches de type Order venues de ce mapping/)).toBeInTheDocument();
@@ -396,7 +426,7 @@ describe("Sources page", () => {
     m.updateMapping.mockResolvedValue({});
     m.listSourceColumns.mockRejectedValue(new Error("no such table"));
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[1]);
     expect(await screen.findByLabelText("Mapping name")).toHaveValue("orders");
     await waitFor(() => expect(m.listSourceColumns).toHaveBeenCalledWith(1, "dbo.orders"));
@@ -432,7 +462,7 @@ describe("Sources page", () => {
     m.deleteMapping.mockResolvedValue({});
     m.deleteNamedQuery.mockRejectedValue(new Error("query in use"));
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
     const remove = async (i: number, answer: string) => {
       fireEvent.click(screen.getAllByRole("button", { name: "Supprimer" })[i]);
       fireEvent.click(await screen.findByRole("button", { name: answer }));
@@ -442,18 +472,20 @@ describe("Sources page", () => {
     expect(m.deleteMapping).not.toHaveBeenCalled();
     await remove(1, "Confirmer");
     await waitFor(() => expect(m.deleteMapping).toHaveBeenCalledWith(1, 1));
-    await remove(0, "Confirmer");
-    await waitFor(() => expect(m.deleteSource).toHaveBeenCalledWith(1));
-    await remove(2, "Confirmer");
+    fireEvent.click(screen.getByRole("tab", { name: "Requêtes nommées (1)" }));
+    await remove(1, "Confirmer");
     await waitFor(() => expect(m.deleteNamedQuery).toHaveBeenCalledWith(1, 1));
     expect(await screen.findByText("query in use")).toBeInTheDocument();
+    await remove(0, "Confirmer");
+    await waitFor(() => expect(m.deleteSource).toHaveBeenCalledWith(1));
   });
 
   it("describes and caps a named query, and closes what it opened", async () => {
     m.createNamedQuery.mockResolvedValue({});
     m.previewMapping.mockResolvedValue({ columns: [{ name: "id", data_type: "int" }, { name: "note", data_type: "text" }], rows: [[1, null]], sheets: [], links: 0, skipped: 0 });
     renderPage(<Sources />);
-    await screen.findByText("erp");
+    await screen.findAllByText("erp");
+    fireEvent.click(screen.getByRole("tab", { name: "Requêtes nommées (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "Ajouter une requête" }));
     fireEvent.change(screen.getByLabelText("Query name"), { target: { value: "client" } });
     fireEvent.change(screen.getByLabelText("Trigger (regex with named groups)"), { target: { value: "client (?P<name>\\w+)" } });
@@ -474,6 +506,7 @@ describe("Sources page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
     expect(screen.queryByText("Essayer : ticket")).toBeNull();
 
+    fireEvent.click(screen.getByRole("tab", { name: "Mappings (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "Aperçu" }));
     expect(await screen.findByText("Aperçu : orders")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
