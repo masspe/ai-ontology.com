@@ -31,6 +31,7 @@ import {
   updateNamedQuery,
   updateSource,
   uploadSourceFile,
+  deleteConceptsBy,
   type DataSource,
   type MappingPatch,
   type MappingSpec,
@@ -692,6 +693,23 @@ export default function Sources() {
                         </button>
                         <button className="btn-ghost" onClick={() => run(() => runMapping(s.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
                           {t("Synchroniser")}
+                        </button>
+                        <button
+                          className="btn-ghost"
+                          onClick={async () => {
+                            const filter = { concept_type: m.concept_type, source: `${s.name}/${m.name}` };
+                            const count = (await deleteConceptsBy(filter, true).catch(() => ({ matched: 0 }))).matched;
+                            if (
+                              await confirm({
+                                title: t("Supprimer les fiches de ce mapping ?"),
+                                message: t("{n} fiches de type {type} venues de ce mapping seront supprimées avec leurs liens. Le mapping reste ; une synchronisation les recrée.", { n: count, type: m.concept_type }),
+                                danger: true,
+                              })
+                            )
+                              void run(() => deleteConceptsBy(filter), t("Fiches supprimées."));
+                          }}
+                        >
+                          {t("Supprimer les fiches")}
                         </button>
                         <button className="btn-ghost" onClick={() => setMappingFor({ source: s, mapping: m })}>
                           {t("Modifier")}

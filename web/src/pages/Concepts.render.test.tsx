@@ -24,6 +24,7 @@ vi.mock("../api", async () => {
     createRelation: vi.fn(),
     deleteConcept: vi.fn(),
     deleteConcepts: vi.fn(),
+    deleteConceptsBy: vi.fn(),
     deleteRelation: vi.fn(),
     generateOntology: vi.fn(),
     getOntology: vi.fn(),
@@ -94,7 +95,7 @@ function many(n: number): Concept[] {
   return Array.from({ length: n }, (_, i) => ({
     id: i + 1,
     concept_type: "Person",
-    name: `Concept ${String(i + 1).padStart(2, "0")}`,
+    name: `Concept ${String(i + 1).padStart(n >= 100 ? 3 : 2, "0")}`,
     properties: { updated_at: 2_000_000_000 - i },
   }));
 }
@@ -182,7 +183,7 @@ beforeEach(() => {
   });
   mocked.deleteConcepts.mockImplementation(async (ids) => {
     db = db.filter((c) => !ids.includes(c.id));
-    return { deleted: ids.length, relations: ids.length > 1 ? 3 : 0, missing: [] };
+    return { matched: ids.length, deleted: ids.length, relations: ids.length > 1 ? 3 : 0, missing: [] };
   });
   mocked.createRelation.mockImplementation(async (r) => {
     const id = 100 + rels.length;
@@ -216,7 +217,7 @@ async function mountLoaded(firstName = "Alice") {
 }
 
 /** Calls of `listConcepts` that fetched a library page (not recent/counts). */
-const pageCalls = () => mocked.listConcepts.mock.calls.map(([p]) => p!).filter((p) => p.limit === 7);
+const pageCalls = () => mocked.listConcepts.mock.calls.map(([p]) => p!).filter((p) => p.limit === 200);
 
 /** Click the confirm dialog's accept (or cancel) button. */
 async function answerConfirm(user: ReturnType<typeof renderPage>["user"], label: string) {
@@ -262,7 +263,7 @@ describe("Concepts page — stat tiles", () => {
 describe("Concepts page — library list", () => {
   it("lists the first page sorted by last update, with domain, clipped definition, status, links and date", async () => {
     await mountLoaded();
-    expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: undefined, limit: 7, cursor: undefined });
+    expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: undefined, limit: 200, cursor: undefined });
     expect(rowNames()).toEqual(["Alice", "ACME", "Master SLA", "Bob"]);
 
     const [alice, acme, sla, bob] = libraryRows();
@@ -283,7 +284,7 @@ describe("Concepts page — library list", () => {
     expect(within(bob).getByText("Active")).toHaveClass("badge-success");
     expect(within(bob).getAllByText("—")).toHaveLength(2); // no definition, no date
 
-    expect(screen.getByText("Fiches 1–4 sur 4")).toBeInTheDocument();
+    expect(screen.getByText("4 fiches chargées sur 4")).toBeInTheDocument();
   });
 
   it("shows the empty state, the details placeholder and disables select-all when nothing matches", async () => {
@@ -296,8 +297,8 @@ describe("Concepts page — library list", () => {
     expect(await screen.findByText("Aucune fiche ne correspond aux filtres actuels.")).toBeInTheDocument();
     await user.clear(screen.getByPlaceholderText(/Rechercher/));
     expect(screen.getByText("Sélectionnez une fiche dans la bibliothèque.")).toBeInTheDocument();
-    expect(screen.getByText("Fiches 0–0 sur 0")).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Sélectionner toutes les fiches de cette page" })).toBeDisabled();
+    expect(screen.getByText("0 fiches chargées sur 0")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Sélectionner toutes les fiches chargées" })).toBeDisabled();
     expect(await screen.findByText("Aucune activité récente.")).toBeInTheDocument();
   });
 
@@ -307,17 +308,17 @@ describe("Concepts page — library list", () => {
     // Nothing is fetched synchronously: the query waits for the debounce.
     expect(pageCalls().some((p) => p.q)).toBe(false);
     await waitFor(() =>
-      expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: "ali", limit: 7, cursor: undefined }),
+      expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: "ali", limit: 200, cursor: undefined }),
     );
     await waitFor(() => expect(rowNames()).toEqual(["Alice"]));
-    expect(screen.getByText("Fiches 1–1 sur 1")).toBeInTheDocument();
+    expect(screen.getByText("1 fiches chargées sur 1")).toBeInTheDocument();
   });
 
   it("filters by type on the server and by status on the client, and sorts by name or type", async () => {
     const { user } = await mountLoaded();
     await user.selectOptions(screen.getByDisplayValue("Tous les domaines"), "Company");
     await waitFor(() =>
-      expect(mocked.listConcepts).toHaveBeenCalledWith({ type: "Company", q: undefined, limit: 7, cursor: undefined }),
+      expect(mocked.listConcepts).toHaveBeenCalledWith({ type: "Company", q: undefined, limit: 200, cursor: undefined }),
     );
     await waitFor(() => expect(rowNames()).toEqual(["ACME"]));
 
@@ -334,59 +335,36 @@ describe("Concepts page — library list", () => {
     await waitFor(() => expect(rowNames()).toEqual(["ACME", "Master SLA", "Alice", "Bob"]));
   });
 
-  it("pages by cursor: next pushes the server cursor, previous pops it, total comes from page 1", async () => {
-    db = many(16);
-    const { user } = await mountLoaded("Concept 01");
-    expect(screen.getByText("Fiches 1–7 sur 16")).toBeInTheDocument();
-    expect(screen.getByText("Page 1")).toBeInTheDocument();
-    const prev = screen.getByRole("button", { name: "Page précédente" });
-    const next = screen.getByRole("button", { name: "Page suivante" });
-    expect(prev).toBeDisabled();
-    expect(next).toBeEnabled();
-    // The first page is fetched without a cursor (and without an offset).
-    expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: undefined, limit: 7, cursor: undefined });
-
-    await user.click(next);
+  it("loads 200 at a time and appends the next 200 on demand, the total from the first load", async () => {
+    db = many(450);
+    const { user } = await mountLoaded("Concept 001");
+    expect(screen.getByText("200 fiches chargées sur 450")).toBeInTheDocument();
+    expect(rowNames()).toHaveLength(200);
+    // The first load is fetched without a cursor.
+    expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: undefined, limit: 200, cursor: undefined });
+    const more = screen.getByRole("button", { name: "Charger 200 fiches de plus" });
+    await user.click(more);
     await waitFor(() =>
-      expect(mocked.listConcepts).toHaveBeenCalledWith(expect.objectContaining({ cursor: "7" })),
+      expect(mocked.listConcepts).toHaveBeenCalledWith(expect.objectContaining({ cursor: "200", limit: 200 })),
     );
-    expect(await screen.findByText("Fiches 8–14 sur 16")).toBeInTheDocument();
-    expect(screen.getByText("Page 2")).toBeInTheDocument();
-    expect(rowNames()[0]).toBe("Concept 08");
-
-    await user.click(screen.getByRole("button", { name: "Page suivante" }));
-    await waitFor(() =>
-      expect(mocked.listConcepts).toHaveBeenCalledWith(expect.objectContaining({ cursor: "14" })),
-    );
-    expect(await screen.findByText("Fiches 15–16 sur 16")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Page suivante" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "Page précédente" }));
-    expect(await screen.findByText("Fiches 8–14 sur 16")).toBeInTheDocument();
-    // Back on page 2 through the stack: the same cursor, not an offset.
-    expect(mocked.listConcepts).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "7" }));
-    await user.click(screen.getByRole("button", { name: "Page précédente" }));
-    expect(await screen.findByText("Fiches 1–7 sur 16")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Page précédente" })).toBeDisabled();
-  });
-
-  it("steps back when the current page empties under it", async () => {
-    db = many(8);
-    const { user } = await mountLoaded("Concept 01");
-    await user.click(screen.getByRole("button", { name: "Page suivante" }));
-    await screen.findByText("Fiches 8–8 sur 8");
-    // Deleting the only row of page 2 leaves an empty last page: the pager
-    // steps back to page 1 by itself.
-    await user.click(screen.getByRole("button", { name: "Supprimer la fiche Concept 08" }));
-    await answerConfirm(user, "Supprimer");
-    expect(await screen.findByText("Page 1")).toBeInTheDocument();
-    expect(await screen.findByText("Fiches 1–7 sur 7")).toBeInTheDocument();
-    expect(rowNames()[0]).toBe("Concept 01");
+    expect(await screen.findByText("400 fiches chargées sur 450")).toBeInTheDocument();
+    expect(rowNames()).toHaveLength(400);
+    expect(rowNames()[200]).toBe("Concept 201");
+    // The selection spans everything loaded.
+    await user.click(screen.getByRole("checkbox", { name: "Sélectionner toutes les fiches chargées" }));
+    expect(screen.getByRole("toolbar")).toHaveTextContent("400 sélectionnées");
+    await user.click(screen.getByRole("button", { name: "Charger 200 fiches de plus" }));
+    expect(await screen.findByText("450 fiches chargées sur 450")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Charger 200 fiches de plus/ })).toBeNull();
+    // A filter starts over from the top.
+    fireEvent.change(screen.getByPlaceholderText("Rechercher une fiche…"), { target: { value: "Concept 45" } });
+    await waitFor(() => expect(rowNames()).toEqual(["Concept 450"]));
+    expect(screen.getByText("1 fiches chargées sur 1")).toBeInTheDocument();
   });
 
   it("surfaces a failing page fetch in the error banner", async () => {
     mocked.listConcepts.mockImplementation(async (params = {}) => {
-      if (params.limit === 7) throw new Error("list down");
+      if (params.limit === 200) throw new Error("list down");
       return { total: 0, concepts: [], next_cursor: null };
     });
     renderPage(<Concepts />);
@@ -409,7 +387,7 @@ describe("Concepts page — selection and bulk delete", () => {
     // Ticking does not select the row for the details panel.
     expect(within(details()).getByRole("heading", { level: 3 })).toHaveTextContent("Alice");
 
-    const all = screen.getByRole("checkbox", { name: "Sélectionner toutes les fiches de cette page" });
+    const all = screen.getByRole("checkbox", { name: "Sélectionner toutes les fiches chargées" });
     await user.click(all);
     expect(toolbar).toHaveTextContent("4 sélectionnées");
     expect(all).toBeChecked();
@@ -455,7 +433,7 @@ describe("Concepts page — selection and bulk delete", () => {
     await waitFor(() => expect(mocked.deleteConcepts).toHaveBeenCalledWith([1, 2]));
     expect(await screen.findByText("Supprimé : 2 fiches et 3 liens.")).toBeInTheDocument();
     await waitFor(() => expect(rowNames()).toEqual(["Master SLA", "Bob"]));
-    expect(screen.getByText("Fiches 1–2 sur 2")).toBeInTheDocument();
+    expect(screen.getByText("2 fiches chargées sur 2")).toBeInTheDocument();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
     // The deleted selection is replaced by the first remaining row.
     await waitFor(() => expect(within(details()).getByRole("heading", { level: 3 })).toHaveTextContent("Master SLA"));
@@ -694,27 +672,55 @@ describe("Concepts page — edit concept", () => {
 // ---- Delete one -------------------------------------------------------------------
 
 describe("Concepts page — delete a concept", () => {
-  it("deletes only after confirmation, removes the row and lets the next one fill the page", async () => {
+  it("deletes only after confirmation and takes the row out of the list at once", async () => {
     db = many(9);
     const { user } = await mountLoaded("Concept 01");
-    expect(rowNames()).toHaveLength(7);
+    expect(rowNames()).toHaveLength(9);
     await user.click(screen.getByRole("button", { name: "Supprimer la fiche Concept 01" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText('Supprimer la fiche « Concept 01 » ? Cette action est irréversible.')).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
     expect(mocked.deleteConcept).not.toHaveBeenCalled();
-    expect(rowNames()).toHaveLength(7);
+    expect(rowNames()).toHaveLength(9);
 
     await user.click(screen.getByRole("button", { name: "Supprimer la fiche Concept 01" }));
     await answerConfirm(user, "Supprimer");
     await waitFor(() => expect(mocked.deleteConcept).toHaveBeenCalledWith(1));
     expect(await screen.findByText('Fiche « Concept 01 » supprimée.')).toBeInTheDocument();
-    // No manual refresh: the eighth concept fills the page.
-    await waitFor(() => expect(rowNames()).toContain("Concept 08"));
-    expect(rowNames()).not.toContain("Concept 01");
-    expect(rowNames()).toHaveLength(7);
-    expect(screen.getByText("Fiches 1–7 sur 8")).toBeInTheDocument();
+    await waitFor(() => expect(rowNames()).not.toContain("Concept 01"));
+    expect(rowNames()).toHaveLength(8);
+    expect(screen.getByText("8 fiches chargées sur 8")).toBeInTheDocument();
     await waitFor(() => expect(mocked.getStats).toHaveBeenCalledTimes(2));
+  });
+
+  it("deletes every sheet of the filter after a count and a confirmation, not with a status filter", async () => {
+    db = many(9);
+    mocked.deleteConceptsBy.mockImplementation(async (filter: { q?: string }, dryRun?: boolean) => {
+      const hit = db.filter((c) => !filter.q || c.name.includes(filter.q));
+      if (!dryRun) db = db.filter((c) => !hit.includes(c));
+      return { matched: hit.length, deleted: dryRun ? 0 : hit.length, relations: dryRun ? 0 : 2, missing: [] };
+    });
+    const { user } = await mountLoaded("Concept 01");
+    // No filter: nothing to delete by filter.
+    expect(screen.queryByRole("button", { name: /Supprimer toutes les fiches du filtre/ })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Rechercher une fiche…"), { target: { value: "Concept 0" } });
+    await waitFor(() => expect(rowNames()).toHaveLength(9));
+    await screen.findByRole("button", { name: "Supprimer toutes les fiches du filtre (9)" });
+    // A status filter is client-side: the button goes.
+    await user.selectOptions(screen.getByDisplayValue("Tous les statuts"), "archived");
+    expect(screen.queryByRole("button", { name: /Supprimer toutes les fiches du filtre/ })).toBeNull();
+    await user.selectOptions(screen.getByDisplayValue("Archivée"), "");
+    await user.click(await screen.findByRole("button", { name: "Supprimer toutes les fiches du filtre (9)" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Supprimer les 9 fiches que ce filtre atteint, chargées ou non/)).toBeInTheDocument();
+    expect(mocked.deleteConceptsBy).toHaveBeenCalledWith({ concept_type: undefined, q: "Concept 0" }, true);
+    await user.click(within(dialog).getByRole("button", { name: "Annuler" }));
+    expect(mocked.deleteConceptsBy).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Supprimer toutes les fiches du filtre (9)" }));
+    await answerConfirm(user, "Supprimer 9");
+    expect(await screen.findByText("Supprimé : 9 fiches et 2 liens.")).toBeInTheDocument();
+    expect(await screen.findByText("Aucune fiche ne correspond aux filtres actuels.")).toBeInTheDocument();
+    expect(mocked.deleteConceptsBy).toHaveBeenLastCalledWith({ concept_type: undefined, q: "Concept 0" });
   });
 
   it("deletes the selected concept from the details panel and selects the next row", async () => {

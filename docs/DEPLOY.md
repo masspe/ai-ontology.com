@@ -195,7 +195,9 @@ both named `name (key)`: a sheet is one name of its type), the other columns the
 foreign-key column becomes a link to a sheet of another type (created as a
 bare sheet when it is not there yet). *Test connection*, browse the tables
 and columns, *Preview* (the first 50 rows and the sheets they would be,
-nothing written), *Sync* now, or every N minutes. A sync is a background
+nothing written), *Sync* now, or every N minutes. *Delete the sheets* of a mapping removes what it
+made (`POST /concepts/delete` with `filter: { concept_type, source }`);
+the mapping stays. A sync is a background
 job (`/jobs`, the light in the top bar): rows go through the regular
 ingester by batches of 2 000 (the writer lock per batch, never per sync),
 so a running sync never blocks a question. A full sync marks the sheets

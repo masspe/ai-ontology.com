@@ -27,7 +27,10 @@ async fn bulk_delete_with_no_ids_is_a_no_op_that_never_reaches_the_store() {
 
     let (st, v) = call(&app, "POST", "/concepts/delete", Some(json!({ "ids": [] }))).await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v, json!({ "deleted": 0, "relations": 0, "missing": [] }));
+    assert_eq!(
+        v,
+        json!({ "matched": 0, "deleted": 0, "relations": 0, "missing": [] })
+    );
     assert_eq!(store.append_calls(), appends);
     assert_eq!(
         store.batch_calls(),
@@ -53,7 +56,10 @@ async fn bulk_delete_counts_a_duplicated_id_once() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v, json!({ "deleted": 1, "relations": 0, "missing": [] }));
+    assert_eq!(
+        v,
+        json!({ "matched": 1, "deleted": 1, "relations": 0, "missing": [] })
+    );
     assert_eq!(graph.concept_count(), 1);
     let tail = &store.records()[records_before..];
     assert_eq!(tail.len(), 1, "exactly one record journaled: {tail:?}");
@@ -79,7 +85,7 @@ async fn bulk_delete_of_only_unknown_ids_reports_them_and_journals_nothing() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert_eq!(
         v,
-        json!({ "deleted": 0, "relations": 0, "missing": [999, 1000] })
+        json!({ "matched": 0, "deleted": 0, "relations": 0, "missing": [999, 1000] })
     );
     assert_eq!(store.batch_calls(), batches);
     assert_eq!(fingerprint(&graph), before);
@@ -155,7 +161,10 @@ async fn bulk_delete_with_a_failing_store_is_a_500_that_changes_nothing() {
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");
-    assert_eq!(v, json!({ "deleted": 2, "relations": 2, "missing": [] }));
+    assert_eq!(
+        v,
+        json!({ "matched": 2, "deleted": 2, "relations": 2, "missing": [] })
+    );
 }
 
 /// The body is validated by the JSON extractor before the handler runs:
@@ -315,4 +324,67 @@ async fn reset_with_a_failing_store_is_a_500_that_changes_nothing() {
     let (st, _) = call(&app, "POST", "/reset", None).await;
     assert_eq!(st, StatusCode::NO_CONTENT);
     assert_eq!(graph.concept_count(), 0);
+}
+
+/// A filter reaches every sheet of a type (subtypes included) or whose
+/// name holds a text, or carrying a `source` tag; a dry run only counts;
+/// an empty filter is refused.
+#[tokio::test]
+async fn bulk_delete_by_filter_counts_first_and_needs_a_filter() {
+    let (app, graph, store) = flaky_app();
+    store.set_failing(false);
+    let a = create_topic(&app, "Alpha").await;
+    create_topic(&app, "Beta").await;
+    create_topic(&app, "Gamma").await;
+    let tag = create(&app, "Tag", "Alpha tag").await;
+
+    let (st, v) = call(
+        &app,
+        "POST",
+        "/concepts/delete",
+        Some(json!({ "ids": [], "filter": {} })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+
+    let (st, v) = call(
+        &app,
+        "POST",
+        "/concepts/delete",
+        Some(json!({ "ids": [], "filter": { "q": "alpha" }, "dry_run": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        v,
+        json!({ "matched": 2, "deleted": 0, "relations": 0, "missing": [] })
+    );
+    assert_eq!(graph.concept_count(), 4, "a dry run deletes nothing");
+
+    let (st, v) = call(
+        &app,
+        "POST",
+        "/concepts/delete",
+        Some(json!({ "ids": [], "filter": { "concept_type": "Topic", "q": "alpha" } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["matched"], 1);
+    assert_eq!(v["deleted"], 1);
+    assert!(graph.get_concept(ConceptId(a)).is_err());
+    assert!(
+        graph.get_concept(ConceptId(tag)).is_ok(),
+        "another type stays"
+    );
+
+    let (st, v) = call(
+        &app,
+        "POST",
+        "/concepts/delete",
+        Some(json!({ "ids": [], "filter": { "concept_type": "Topic" } })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["deleted"], 2);
+    assert_eq!(graph.concept_count(), 1);
 }

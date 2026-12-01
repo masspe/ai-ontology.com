@@ -24,6 +24,7 @@ vi.mock("../api", async () => {
     createMapping: vi.fn(),
     updateMapping: vi.fn(),
     deleteMapping: vi.fn(),
+    deleteConceptsBy: vi.fn(),
     previewMapping: vi.fn(),
     runMapping: vi.fn(),
     createNamedQuery: vi.fn(),
@@ -376,6 +377,19 @@ describe("Sources page", () => {
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(m.updateMapping).toHaveBeenCalledWith(1, 1, expect.objectContaining({ key_column: "tbl, id", watermark_column: "label" })));
+  });
+
+  it("deletes a mapping's sheets after a count and a confirmation", async () => {
+    m.deleteConceptsBy.mockImplementation(async (_f: unknown, dryRun?: boolean) => ({ matched: 42, deleted: dryRun ? 0 : 42, relations: 0, missing: [] }));
+    renderPage(<Sources />);
+    await screen.findByText("erp");
+    fireEvent.click(screen.getByRole("button", { name: "Supprimer les fiches" }));
+    await screen.findByRole("dialog");
+    expect(screen.getByText(/42 fiches de type Order venues de ce mapping/)).toBeInTheDocument();
+    expect(m.deleteConceptsBy).toHaveBeenCalledWith({ concept_type: "Order", source: "erp/orders" }, true);
+    fireEvent.click(screen.getByRole("button", { name: "Confirmer" }));
+    await waitFor(() => expect(m.deleteConceptsBy).toHaveBeenLastCalledWith({ concept_type: "Order", source: "erp/orders" }));
+    expect(await screen.findByText("Fiches supprimées.")).toBeInTheDocument();
   });
 
   it("edits a mapping: its columns, its schedule, a link taken back", async () => {

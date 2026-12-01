@@ -102,6 +102,14 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Fiches: the list scrolls instead of paging — 200 sheets per load, the
+  next 200 as the list nears its end (or on *Charger 200 fiches de
+  plus*), in a box the height of the old page; the selection spans
+  everything loaded. **Delete by filter**: `POST /concepts/delete` takes
+  `filter: { concept_type, q, source }` (what the caller sees; `dry_run`
+  counts first) — on the Fiches page *Supprimer toutes les fiches du
+  filtre (n)* behind a confirm that shows the count, on the Sources page
+  *Supprimer les fiches* of a mapping.
 - `DELETE /jobs` (administrators) forgets the finished jobs; the jobs
   light's menu has *Effacer les tâches terminées* for it, and a job that
   fails while a page is open is announced in a toast with its reason.

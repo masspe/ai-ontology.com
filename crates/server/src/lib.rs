@@ -2565,10 +2565,28 @@ async fn delete_concept(
 #[derive(Deserialize)]
 struct DeleteConceptsRequest {
     ids: Vec<u64>,
+    /// Besides the ids: every sheet the caller may see that matches.
+    #[serde(default)]
+    filter: Option<DeleteFilter>,
+    /// Count what would go, delete nothing.
+    #[serde(default)]
+    dry_run: bool,
+}
+
+/// What a filter deletion matches: a type (with its subtypes), a name
+/// substring, a `source` property (a mapping's sheets) — at least one.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DeleteFilter {
+    concept_type: Option<String>,
+    q: Option<String>,
+    source: Option<String>,
 }
 
 #[derive(Serialize)]
 struct DeleteConceptsResponse {
+    /// Concepts the request named or matched (and may see).
+    matched: usize,
     /// Concepts actually removed.
     deleted: usize,
     /// Distinct incident relations removed with them.
@@ -2589,6 +2607,39 @@ async fn delete_concepts(
     let who = visibility_for(&s, ctx.as_deref());
     let _w = s.writer.lock().await;
     let mut ids = req.ids;
+    if let Some(f) = &req.filter {
+        let concept_type = f.concept_type.as_deref().filter(|t| !t.trim().is_empty());
+        let q =
+            f.q.as_deref()
+                .map(|q| q.trim().to_lowercase())
+                .filter(|q| !q.is_empty());
+        let source = f.source.as_deref().filter(|x| !x.trim().is_empty());
+        if concept_type.is_none() && q.is_none() && source.is_none() {
+            return Err(ApiError::BadRequest(
+                "a filter needs a type, a name or a source".into(),
+            ));
+        }
+        // Only what this caller sees: a hidden sheet is not matched.
+        let (_, page) = s.graph.try_list_concepts_page_for(
+            concept_type,
+            q.as_deref(),
+            0,
+            usize::MAX,
+            false,
+            true,
+            who.as_ref(),
+        )?;
+        ids.extend(
+            page.iter()
+                .filter(|c| {
+                    source.is_none_or(|tag| {
+                        c.properties.get("source")
+                            == Some(&ontology_graph::PropertyValue::Text(tag.into()))
+                    })
+                })
+                .map(|c| c.id.0),
+        );
+    }
     ids.sort_unstable();
     ids.dedup();
     let mut targets = Vec::new();
@@ -2602,6 +2653,14 @@ async fn delete_concepts(
             missing.push(id);
         }
     }
+    if req.dry_run {
+        return Ok(Json(DeleteConceptsResponse {
+            matched: targets.len(),
+            deleted: 0,
+            relations: 0,
+            missing,
+        }));
+    }
     let report = ontology_io::delete_concepts(&s.graph, Some(s.store.as_ref()), &targets)
         .await
         .map_err(ingest_api_error)?;
@@ -2609,6 +2668,7 @@ async fn delete_concepts(
         s.index.forget(*cid);
     }
     Ok(Json(DeleteConceptsResponse {
+        matched: targets.len(),
         deleted: report.deleted,
         relations: report.relations,
         missing,

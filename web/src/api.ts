@@ -542,6 +542,8 @@ export const deleteConcept = (id: number) =>
   http<void>(`/concepts/${id}`, { method: "DELETE", headers: headers() });
 
 export interface DeleteConceptsResult {
+  /** Sheets named or matched (a dry run counts, deletes nothing). */
+  matched: number;
   deleted: number;
   relations: number;
   missing: number[];
@@ -553,6 +555,15 @@ export const deleteConcepts = (ids: number[]) =>
     method: "POST",
     headers: headers(true),
     body: JSON.stringify({ ids }),
+  });
+
+/** Every sheet matching a type (with its subtypes), a name substring or a
+ * `source` tag — the ones the caller sees; `dryRun` only counts them. */
+export const deleteConceptsBy = (filter: { concept_type?: string; q?: string; source?: string }, dryRun = false) =>
+  http<DeleteConceptsResult>("/concepts/delete", {
+    method: "POST",
+    headers: headers(true),
+    body: JSON.stringify({ ids: [], filter, dry_run: dryRun }),
   });
 
 /** Start over: empties the store, the graph, the schema and the index. */

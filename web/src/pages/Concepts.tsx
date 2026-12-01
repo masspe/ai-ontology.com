@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Mediasoft-Commercial
 // Copyright (C) 2026 Mediasoft & Cie S.A.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode, useRef } from "react";
 import { Link } from "react-router-dom";
 import Card from "../components/Card";
 import Sparkline from "../components/Sparkline";
@@ -14,6 +14,7 @@ import {
   createRelation,
   deleteConcept,
   deleteConcepts,
+  deleteConceptsBy,
   deleteRelation,
   generateOntology,
   getOntology,
@@ -37,7 +38,8 @@ import { getLang, t } from "../lib/i18n";
 // Constants & helpers
 // ---------------------------------------------------------------------------
 
-const PAGE_SIZE = 7;
+/** Sheets per load; the next load appends when the list scrolls near its end. */
+const PAGE_SIZE = 200;
 
 function fmtNum(n: number): string {
   return n.toLocaleString("en-US");
@@ -349,12 +351,12 @@ export default function Concepts() {
 
   const [concepts, setConcepts] = useState<Concept[]>([]);
   const [total, setTotal] = useState(0);
-  // Cursor pagination (T1): the stack of `next_cursor` values that led to
-  // the current page — its length is the page index, `‹` pops, `›` pushes.
-  // The first page has no cursor and is the one that reports `total`.
-  const [cursors, setCursors] = useState<string[]>([]);
+  // The list accumulates: the first load (no cursor) reports `total`;
+  // each later one starts after `nextCursor` and appends.
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const page = cursors.length;
+  const [loadingMore, setLoadingMore] = useState(false);
+  const listBox = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
   // Bumped after every mutation so the list effect re-fetches; setting the
   // search to its own value (the previous trick) does not re-run effects.
   const [reloadTick, setReloadTick] = useState(0);
@@ -376,18 +378,6 @@ export default function Concepts() {
     return () => clearTimeout(t);
   }, [search]);
 
-  // ---- Back to the first page when filters change ----
-  useEffect(() => {
-    setCursors([]);
-  }, [debouncedSearch, typeFilter, statusFilter, sort]);
-
-  // ---- A page emptied by deletions steps back (e.g. the last row of the
-  // last page was removed) ----
-  useEffect(() => {
-    if (concepts.length === 0 && cursors.length > 0 && !nextCursor) {
-      setCursors((c) => c.slice(0, -1));
-    }
-  }, [concepts, cursors.length, nextCursor]);
 
   // ---- Load stats/history/ontology + coverage ----
   const refreshSidecar = async () => {
@@ -474,34 +464,33 @@ export default function Concepts() {
     };
   }, [ontology]);
 
-  // ---- Load concept list whenever filters or page change ----
+  // Server supports the type filter and the name search natively. The
+  // status filter is client-side (the server has no status field) and so
+  // is the order, over everything loaded.
+  const arrange = (rows: Concept[]) => {
+    if (statusFilter) rows = rows.filter((c) => conceptStatus(c).key === statusFilter);
+    if (sort === "name") return [...rows].sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === "type") return [...rows].sort((a, b) => a.concept_type.localeCompare(b.concept_type));
+    return [...rows].sort((a, b) => (conceptUpdatedAt(b) ?? 0) - (conceptUpdatedAt(a) ?? 0));
+  };
+
+  // ---- The first load, again whenever the filters change ----
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        // Server supports type filter natively. Status filter is client-side
-        // (the server has no status field). For server-side pagination we
-        // fetch the slice and apply client-side status filter on the slice.
-        const cursor = cursors[cursors.length - 1];
         const r = await listConcepts({
           type: typeFilter || undefined,
           q: debouncedSearch || undefined,
           limit: PAGE_SIZE,
-          cursor,
+          cursor: undefined,
         });
         if (cancelled) return;
-        let rows = r.concepts;
-        if (statusFilter) {
-          rows = rows.filter((c) => conceptStatus(c).key === statusFilter);
-        }
-        if (sort === "name") rows = [...rows].sort((a, b) => a.name.localeCompare(b.name));
-        else if (sort === "type") rows = [...rows].sort((a, b) => a.concept_type.localeCompare(b.concept_type));
-        else
-          rows = [...rows].sort((a, b) => (conceptUpdatedAt(b) ?? 0) - (conceptUpdatedAt(a) ?? 0));
+        const rows = arrange(r.concepts);
         setConcepts(rows);
-        // Only the first page counts; later pages keep its figure.
         if (r.total != null) setTotal(r.total);
         setNextCursor(r.next_cursor);
+        listBox.current?.scrollTo?.({ top: 0 });
         setSelected((prev) => prev ?? rows[0] ?? null);
       } catch (e: unknown) {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
@@ -510,7 +499,43 @@ export default function Concepts() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, typeFilter, statusFilter, sort, cursors, reloadTick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch, typeFilter, statusFilter, sort, reloadTick]);
+
+  // ---- The next load: appended after what is there ----
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await listConcepts({
+        type: typeFilter || undefined,
+        q: debouncedSearch || undefined,
+        limit: PAGE_SIZE,
+        cursor: nextCursor,
+      });
+      setConcepts((prev) => {
+        const have = new Set(prev.map((c) => c.id));
+        return arrange([...prev, ...r.concepts.filter((c) => !have.has(c.id))]);
+      });
+      setNextCursor(r.next_cursor);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  // The row under the list asks for more as it scrolls into view.
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !nextCursor) return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) void loadMore();
+    }, { root: listBox.current });
+    io.observe(el);
+    return () => io.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nextCursor, loadingMore, concepts.length]);
 
   // Drop selections that no longer exist on screen.
   useEffect(() => {
@@ -544,7 +569,6 @@ export default function Concepts() {
       await createConcept(data);
       setInfo(t("Fiche « {name} » créée.", { name: data.name }));
       setCreateOpen(false);
-      setCursors([]);
       setReloadTick((t) => t + 1);
       await Promise.all([refreshSidecar(), refreshRecent()]);
     } catch (e: unknown) {
@@ -705,8 +729,36 @@ export default function Concepts() {
       }));
   }, [domainCounts]);
 
-  const showingFrom = concepts.length === 0 ? 0 : page * PAGE_SIZE + 1;
-  const showingTo = page * PAGE_SIZE + concepts.length;
+  // Everything the filters match, when the server can tell: the status
+  // filter is client-side, so with it the filter deletion would reach
+  // sheets the list does not show.
+  const filterDeletable = !statusFilter && (typeFilter !== "" || debouncedSearch !== "") && total > 0;
+  const handleDeleteByFilter = async () => {
+    const filter = { concept_type: typeFilter || undefined, q: debouncedSearch || undefined };
+    setBusy(true);
+    setError(null);
+    try {
+      const count = (await deleteConceptsBy(filter, true)).matched;
+      const ok = await confirm({
+        title: t("Supprimer toutes les fiches du filtre"),
+        message: t("Supprimer les {n} fiches que ce filtre atteint, chargées ou non, et tous leurs liens ? Cette action est irréversible.", { n: count }),
+        confirmLabel: t("Supprimer {n}", { n: count }),
+        cancelLabel: t("Annuler"),
+        danger: true,
+      });
+      if (!ok) return;
+      const r = await deleteConceptsBy(filter);
+      setInfo(t("Supprimé : {n} fiches et {m} liens.", { n: r.deleted, m: r.relations }));
+      setChecked(new Set());
+      setSelected(null);
+      setReloadTick((x) => x + 1);
+      await Promise.all([refreshSidecar(), refreshRecent()]);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // ---------------------------------------------------------------------------
   // Render
@@ -824,14 +876,22 @@ export default function Concepts() {
               </button>
             </div>
           )}
+          {filterDeletable && (
+            <div className="muted" style={{ margin: "0 0 10px", fontSize: 13 }}>
+              <button type="button" className="btn-ghost" style={{ color: "var(--danger)" }} onClick={() => void handleDeleteByFilter()} disabled={busy}>
+                {t("Supprimer toutes les fiches du filtre ({n})", { n: fmtNum(total) })}
+              </button>
+            </div>
+          )}
 
+          <div className="table-scroll" ref={listBox} data-testid="sheet-list">
           <table className="table">
             <thead>
               <tr>
                 <th className="check-col">
                   <input
                     type="checkbox"
-                    aria-label={t("Sélectionner toutes les fiches de cette page")}
+                    aria-label={t("Sélectionner toutes les fiches chargées")}
                     checked={allOnPageChecked}
                     onChange={toggleAllOnPage}
                     disabled={concepts.length === 0}
@@ -928,28 +988,19 @@ export default function Concepts() {
               })}
             </tbody>
           </table>
+          {nextCursor && (
+            <div ref={sentinel} className="empty" style={{ textAlign: "center", padding: 8 }}>
+              <button type="button" className="btn-ghost" onClick={() => void loadMore()} disabled={loadingMore}>
+                {loadingMore ? t("Chargement…") : t("Charger {n} fiches de plus", { n: PAGE_SIZE })}
+              </button>
+            </div>
+          )}
+          </div>
 
           <div className="pagination">
             <span className="muted">
-              {t("Fiches {from}–{to} sur {total}", { from: showingFrom, to: showingTo, total: fmtNum(total) })}
+              {t("{loaded} fiches chargées sur {total}", { loaded: fmtNum(concepts.length), total: fmtNum(total) })}
             </span>
-            <div className="pager">
-              <button
-                aria-label={t("Page précédente")}
-                disabled={page === 0}
-                onClick={() => setCursors((c) => c.slice(0, -1))}
-              >
-                ‹
-              </button>
-              <span className="pager-active">{t("Page {n}", { n: page + 1 })}</span>
-              <button
-                aria-label={t("Page suivante")}
-                disabled={!nextCursor}
-                onClick={() => nextCursor && setCursors((c) => [...c, nextCursor])}
-              >
-                ›
-              </button>
-            </div>
           </div>
         </Card>
 
