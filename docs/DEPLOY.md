@@ -354,7 +354,9 @@ ones), `GET /jobs/<id>` shows status, progress and the tail of its log,
 top bar shows a light while a job runs or when one failed in the last
 hour. The list lives in `/data/jobs.json` (the last 200 jobs); a job that
 was running when the process stopped shows as *interrupted* after the
-restart.
+restart. `DELETE /jobs` (administrators) forgets the finished ones; the
+light's menu has *Clear finished jobs* for it, and a job that fails while
+a page is open is announced in a toast.
 
 ### What never accumulates
 

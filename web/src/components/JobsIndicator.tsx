@@ -4,10 +4,13 @@
 // The top bar's "Jobs" light: the running background jobs (a sync, a
 // re-index) with their progress, and the ones that failed recently.
 // Polls every ten seconds; shows nothing while nothing runs and nothing
-// failed.
-import { useEffect, useState } from "react";
-import { cancelJob, listJobs, type Job } from "../api";
+// failed. A job that fails while the page is open is said in a toast;
+// « Effacer » forgets the finished ones.
+import { useEffect, useRef, useState } from "react";
+import { cancelJob, clearJobs, listJobs, type Job } from "../api";
 import { t } from "../lib/i18n";
+// @ts-expect-error JSX module
+import { useOptionalToast } from "./Toast.jsx";
 
 const POLL_MS = 10_000;
 const RECENT_MS = 60 * 60 * 1000;
@@ -34,15 +37,32 @@ function recentFailure(j: Job): boolean {
 }
 
 export default function JobsIndicator() {
+  const toast = useOptionalToast() as { error: (m: string) => void } | null;
   const [jobs, setJobs] = useState<Job[]>([]);
   const [open, setOpen] = useState(false);
+  // The failures already seen: a new one is announced, the ones there at
+  // the first poll are not (a reload is not a new failure).
+  const seen = useRef<Set<number> | null>(null);
+  const [cleared, setCleared] = useState(0);
 
   useEffect(() => {
     let on = true;
     const tick = () =>
       listJobs()
         .then((r) => {
-          if (on) setJobs(r.jobs ?? []);
+          if (!on) return;
+          const list = r.jobs ?? [];
+          setJobs(list);
+          const failures = list.filter((j) => j.status === "failed" || j.status === "interrupted");
+          if (seen.current === null) {
+            seen.current = new Set(failures.map((j) => j.id));
+            return;
+          }
+          for (const j of failures) {
+            if (seen.current.has(j.id)) continue;
+            seen.current.add(j.id);
+            toast?.error(t("Tâche en échec : {label} — {msg}", { label: j.label, msg: j.message || statusLabel(j.status) }));
+          }
         })
         .catch(() => {
           /* no server, no jobs route: the light stays off */
@@ -53,7 +73,8 @@ export default function JobsIndicator() {
       on = false;
       window.clearInterval(timer);
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cleared]);
 
   const running = jobs.filter((j) => j.status === "running");
   const failed = jobs.filter(recentFailure);
@@ -98,6 +119,25 @@ export default function JobsIndicator() {
               )}
             </div>
           ))}
+          {failed.length > 0 && (
+            <div style={{ padding: "6px 8px", textAlign: "right" }}>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: 12 }}
+                onClick={() =>
+                  void clearJobs()
+                    .then(() => {
+                      setOpen(false);
+                      setCleared((n) => n + 1);
+                    })
+                    .catch((e: unknown) => toast?.error(e instanceof Error ? e.message : String(e)))
+                }
+              >
+                {t("Effacer les tâches terminées")}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -151,6 +151,19 @@ impl Jobs {
         self.inner.lock().jobs.iter().rev().cloned().collect()
     }
 
+    /// Forget the jobs that are over (done, failed, cancelled,
+    /// interrupted); the running ones stay. How many went.
+    pub fn clear_finished(&self) -> usize {
+        let removed = {
+            let mut inner = self.inner.lock();
+            let before = inner.jobs.len();
+            inner.jobs.retain(|j| j.status == JobStatus::Running);
+            before - inner.jobs.len()
+        };
+        self.persist();
+        removed
+    }
+
     pub fn get(&self, id: u64) -> Option<Job> {
         self.inner.lock().jobs.iter().find(|j| j.id == id).cloned()
     }
@@ -326,7 +339,7 @@ pub struct ListQuery {
 
 pub fn routes(jobs: Arc<Jobs>) -> Router {
     Router::new()
-        .route("/jobs", get(list))
+        .route("/jobs", get(list).delete(clear))
         .route("/jobs/:id", get(one).delete(cancel))
         .with_state(jobs)
 }
@@ -340,6 +353,19 @@ async fn list(
         all.retain(|j| j.status == JobStatus::Running);
     }
     Json(serde_json::json!({ "jobs": all }))
+}
+
+/// `DELETE /jobs`: the finished jobs leave the list (administrators).
+async fn clear(
+    State(jobs): State<Arc<Jobs>>,
+    ctx: Option<axum::Extension<crate::AuthContext>>,
+) -> Result<Response, crate::ApiError> {
+    crate::sources::admin_only(&ctx)?;
+    let cleared = jobs.clear_finished();
+    let mut resp = Json(serde_json::json!({ "cleared": cleared })).into_response();
+    resp.extensions_mut()
+        .insert(crate::audit::AuditNote(format!("jobs cleared: {cleared}")));
+    Ok(resp)
 }
 
 async fn one(State(jobs): State<Arc<Jobs>>, Path(id): Path<u64>) -> Response {
@@ -403,6 +429,15 @@ mod tests {
         );
         assert!(jobs.running("sync", "orders").is_none());
         assert!(!jobs.cancel(id), "a finished job cannot be cancelled");
+        // Clearing forgets what is over and keeps what runs.
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let slow = jobs.start("sync", "slow", "ann", |_| async move {
+            let _ = rx.await;
+            Ok(serde_json::Value::Null)
+        });
+        assert_eq!(jobs.clear_finished(), 2);
+        assert_eq!(jobs.list().iter().map(|j| j.id).collect::<Vec<_>>(), [slow]);
+        let _ = tx.send(());
     }
 
     #[tokio::test]

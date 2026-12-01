@@ -863,6 +863,8 @@ export const listJobs = (active = false) =>
   http<{ jobs: Job[] }>(`/jobs${active ? "?active=true" : ""}`);
 export const cancelJob = (id: number) =>
   http<{ ok: boolean }>(`/jobs/${id}`, { method: "DELETE", headers: headers() });
+/** The finished jobs leave the list; the running ones stay. */
+export const clearJobs = () => http<{ cleared: number }>("/jobs", { method: "DELETE", headers: headers() });
 
 // ---- Data sources ---------------------------------------------------------
 

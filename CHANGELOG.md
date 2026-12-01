@@ -102,6 +102,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `DELETE /jobs` (administrators) forgets the finished jobs; the jobs
+  light's menu has *Effacer les tâches terminées* for it, and a job that
+  fails while a page is open is announced in a toast with its reason.
 - `GET /sources/{id}/indexes?table=`: the table's indexes from the
   engine's catalog (PostgreSQL, MySQL/MariaDB, SQL Server, OpenEdge
   through ODBC), unique first; the mapping form offers them as the key

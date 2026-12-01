@@ -39,3 +39,9 @@ export function useToast() {
   if (!ctx) throw new Error("useToast must be used inside <ToastProvider>");
   return ctx;
 }
+
+/** The toasts when a provider is there, nothing otherwise: for a part of
+ * the chrome that must render anywhere. */
+export function useOptionalToast() {
+  return useContext(ToastCtx);
+}

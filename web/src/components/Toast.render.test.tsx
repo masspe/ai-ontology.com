@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ComponentType, ReactNode } from "react";
 import { render } from "@testing-library/react";
 // @ts-expect-error JSX module
-import { ToastProvider as Provider, useToast as useToastHook } from "./Toast.jsx";
+import { ToastProvider as Provider, useOptionalToast, useToast as useToastHook } from "./Toast.jsx";
 import { act, fireEvent, screen } from "../test/render";
 
 interface ToastApi {
@@ -103,6 +103,15 @@ describe("ToastProvider", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(() => render(<Buttons />)).toThrow("useToast must be used inside <ToastProvider>");
+      // The optional hook answers null there, and the API inside a provider.
+      function Optional() {
+        const t = useOptionalToast() as ToastApi | null;
+        return <span>{t ? "api" : "none"}</span>;
+      }
+      render(<Optional />);
+      expect(screen.getByText("none")).toBeInTheDocument();
+      render(<Provider><Optional /></Provider>);
+      expect(screen.getByText("api")).toBeInTheDocument();
     } finally {
       window.removeEventListener("error", swallow);
     }

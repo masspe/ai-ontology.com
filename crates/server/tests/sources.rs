@@ -500,6 +500,31 @@ async fn a_big_table_is_read_by_pages_and_its_indexes_listed() {
     );
 }
 
+/// A finished job stays in the light until an administrator clears the
+/// list; the running ones stay whatever happens.
+#[tokio::test]
+async fn finished_jobs_are_cleared_by_an_administrator() {
+    let w = world("clear").await;
+    let sid = make_source(&w).await;
+    let mid = make_mapping(&w, sid, json!({})).await;
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{sid}/mappings/{mid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    wait_job(&w, v["job"].as_u64().unwrap()).await;
+    let (st, _) = call(&w.app, "DELETE", "/jobs", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, v) = call(&w.app, "DELETE", "/jobs", Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["cleared"], 1);
+    let (_, v) = call(&w.app, "GET", "/jobs", Some(&w.admin), None).await;
+    assert_eq!(v["jobs"], json!([]));
+}
+
 #[tokio::test]
 async fn a_sync_makes_sheets_and_links_then_follows_the_watermark_and_marks_stale_rows() {
     let w = world("sync").await;

@@ -25,6 +25,8 @@ export const layout: Record<string, string> = {
   "annulé": "cancelled",
   "interrompu": "interrupted",
   "Arrêter": "Stop",
+  "Tâche en échec : {label} — {msg}": "Job failed: {label} — {msg}",
+  "Effacer les tâches terminées": "Clear finished jobs",
   "Accès": "Access",
   "Sources de données": "Data sources",
   "Une base ou un fichier dont le graphe est tenu à jour : chaque table devient des fiches, à la main ou toutes les N minutes.": "A database or a file the graph is kept in step with: each table becomes sheets, by hand or every N minutes.",
