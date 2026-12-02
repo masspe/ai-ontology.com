@@ -986,7 +986,7 @@ export default function Sources() {
                     </tr>
                   </thead>
                   <tbody>
-                    {preview.data.rows.slice(0, 10).map((r, i) => (
+                    {preview.data.rows.map((r, i) => (
                       <tr key={i}>
                         {r.map((v, j) => (
                           <td key={j}>{v === null ? "" : String(v)}</td>

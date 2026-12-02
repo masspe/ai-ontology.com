@@ -108,7 +108,7 @@ describe("Sources page", () => {
   it("adds a source and a mapping with a link rule, previews and syncs", async () => {
     m.createSource.mockResolvedValue({ ...source, id: 2, name: "files" });
     m.createMapping.mockResolvedValue({});
-    m.previewMapping.mockResolvedValue({ columns: [{ name: "id", data_type: "int" }], rows: [[1], [2]], sheets: [{ name: "1", description: "", properties: {} }], links: 0, skipped: 1 });
+    m.previewMapping.mockResolvedValue({ columns: [{ name: "id", data_type: "int" }], rows: Array.from({ length: 12 }, (_, i) => [i + 1]), sheets: [{ name: "1", description: "", properties: {} }], links: 0, skipped: 1 });
     m.runMapping.mockResolvedValue({ job: 7 });
     renderPage(<Sources />);
     await screen.findAllByText("erp");
@@ -169,6 +169,8 @@ describe("Sources page", () => {
     expect(screen.getByText(/1 fiche\(s\), 0 lien\(s\), 1 ligne\(s\) sans clé/)).toBeInTheDocument();
     // The rows sit in a box that scrolls, so a wide table does not widen the page.
     expect(screen.getAllByText("id").some((e) => e.closest(".table-scroll"))).toBe(true);
+    // Every row the server returned, not a first few.
+    expect(document.querySelectorAll(".preview-table tbody tr")).toHaveLength(12);
     fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
     await waitFor(() => expect(m.runMapping).toHaveBeenCalledWith(1, 1));
     expect(await screen.findByText(/Synchronisation lancée/)).toBeInTheDocument();

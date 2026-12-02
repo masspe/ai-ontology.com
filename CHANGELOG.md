@@ -18,8 +18,9 @@ All notable changes to this project are listed here. The format follows
 - react-router-dom 7.18.7 and vitest 5.1.2 (advisories GHSA-wrjc-x8rr-h8h6
   and others).
 
-- A mapping's preview widened the page with the table's columns; the
-  rows now scroll inside their box.
+- A mapping's preview widened the page with the table's columns, and
+  showed 10 of the 50 rows read: the detail pane's column is pinned to
+  its width, and all the rows scroll inside their box.
 
 - A sync failed with `duplicate concept name` on two rows whose names
   differed only by case (`No de ligne` and `No de Ligne`): the sync told
