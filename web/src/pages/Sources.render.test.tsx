@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Sources from "./Sources";
 import { fireEvent, renderPage, screen, waitFor } from "../test/render";
+import { Route, useLocation } from "react-router-dom";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
@@ -412,6 +413,23 @@ describe("Sources page", () => {
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));
     await waitFor(() => expect(m.updateMapping).toHaveBeenCalledWith(1, 1, expect.objectContaining({ key_column: "tbl, id", watermark_column: "label" })));
+  });
+
+  it("opens the explorer on the mapping's type, and pauses a scheduled mapping", async () => {
+    const Where = () => {
+      const l = useLocation();
+      return <div data-testid="where">{l.pathname + l.search}</div>;
+    };
+    m.updateMapping.mockResolvedValue({});
+    renderPage(<Sources />, { path: "/sources", route: "/sources", extraRoutes: <Route path="/concepts" element={<Where />} /> });
+    await screen.findAllByText("erp");
+    fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Mettre en pause" }));
+    await waitFor(() => expect(m.updateMapping).toHaveBeenCalledWith(1, 1, { schedule_minutes: 0 }));
+    expect(await screen.findByText("Mapping en pause : synchronisation manuelle.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Voir les fiches" }));
+    expect(await screen.findByTestId("where")).toHaveTextContent("/concepts?type=Order");
   });
 
   it("deletes a mapping's sheets after a count and a confirmation", async () => {

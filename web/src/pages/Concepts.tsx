@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Mediasoft & Cie S.A.
 
 import { useEffect, useMemo, useState, type ReactNode, useRef } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import Card from "../components/Card";
 import Sparkline from "../components/Sparkline";
 // @ts-expect-error JSX module
@@ -345,7 +345,8 @@ export default function Concepts() {
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>("");
+  const [params] = useSearchParams();
+  const [typeFilter, setTypeFilter] = useState<string>(params.get("type") ?? "");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [sort, setSort] = useState<"updated" | "name" | "type">("updated");
 

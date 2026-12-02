@@ -13,6 +13,8 @@ import Card from "../components/Card";
 // @ts-expect-error JSX module
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import RowMenu from "../components/RowMenu";
+import { NavIcon } from "../layout/nav";
+import { useNavigate } from "react-router-dom";
 import {
   createMapping,
   createNamedQuery,
@@ -557,6 +559,7 @@ type Tab = "mappings" | "queries" | "settings";
 
 export default function Sources() {
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const [sources, setSources] = useState<DataSource[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -806,14 +809,19 @@ export default function Sources() {
                             </td>
                             <td className="actions">
                               <button className="btn-ghost-outline" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
-                                {t("Aperçu")}
+                                {NavIcon.eye} {t("Aperçu")}
                               </button>
-                              <button className="btn-ghost-outline" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
-                                {t("Synchroniser")}
+                              <button className="btn-ghost-outline btn-accent" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
+                                {NavIcon.refresh} {t("Synchroniser")}
                               </button>
                               <RowMenu
                                 items={[
+                                  { label: t("Voir les fiches"), onClick: () => navigate(`/concepts?type=${encodeURIComponent(m.concept_type)}`) },
                                   { label: t("Modifier"), onClick: () => setMappingFor({ source: selected, mapping: m }) },
+                                  // A schedule set to manual without the form: for a mapping failing while its SELECT is fixed.
+                                  ...(m.schedule_minutes > 0
+                                    ? [{ label: t("Mettre en pause"), onClick: () => void run(() => updateMapping(selected.id, m.id, { schedule_minutes: 0 }), t("Mapping en pause : synchronisation manuelle.")) }]
+                                    : []),
                                   {
                                     label: t("Supprimer les fiches"),
                                     danger: true,

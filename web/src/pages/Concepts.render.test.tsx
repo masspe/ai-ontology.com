@@ -261,6 +261,12 @@ describe("Concepts page — stat tiles", () => {
 // ---- Library list -------------------------------------------------------------
 
 describe("Concepts page — library list", () => {
+  it("takes the type filter from the address, as the Sources page sends it", async () => {
+    renderPage(<Concepts />, { route: "/concepts?type=Company" });
+    await waitFor(() => expect(mocked.listConcepts).toHaveBeenCalledWith({ type: "Company", q: undefined, limit: 200, cursor: undefined }));
+    expect(screen.getByDisplayValue("Company")).toBeInTheDocument();
+  });
+
   it("lists the first page sorted by last update, with domain, clipped definition, status, links and date", async () => {
     await mountLoaded();
     expect(mocked.listConcepts).toHaveBeenCalledWith({ type: undefined, q: undefined, limit: 200, cursor: undefined });

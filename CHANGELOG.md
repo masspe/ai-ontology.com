@@ -24,7 +24,10 @@ All notable changes to this project are listed here. The format follows
 - The mapping and query rows' five actions forced the table past its
   card. A row now shows its two most used actions as buttons (preview
   and sync; try and edit) and the rest behind a "⋯" menu; the preview
-  and try cards close with a red cross.
+  and try cards close with a red cross. The menu also opens the explorer
+  on the mapping's type (« Voir les fiches ») and pauses a scheduled
+  mapping (« Mettre en pause »: schedule set to manual). The two buttons
+  carry an icon; sync is in the accent colour.
 
 - A sync failed with `duplicate concept name` on two rows whose names
   differed only by case (`No de ligne` and `No de Ligne`): the sync told

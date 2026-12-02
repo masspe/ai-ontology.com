@@ -1296,6 +1296,8 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
   border-radius: 6px;
 }
 .btn-ghost-outline:hover { background: var(--panel-2); border-color: var(--accent); color: var(--accent); }
+/* The row's primary action, in the accent; the others stay grey, the destructive ones red. */
+.btn-accent { color: var(--accent); border-color: var(--accent); }
 .btn-ghost-outline svg { width: 14px; height: 14px; }
 .gv-run { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .gv-run svg { width: 14px; height: 14px; }
