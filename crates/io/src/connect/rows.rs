@@ -209,9 +209,10 @@ impl RowSource {
         };
         // The names that rows of different keys carry, over every row: the
         // same key again (a re-read, a join's repeat) is the same sheet.
+        // Compared lowercased, as the graph compares names.
         let mut shared: ahash::AHashSet<String> = ahash::AHashSet::new();
         for row in &rs.rows {
-            if let Some(n) = named(row) {
+            if let Some(n) = named(row).map(|n| n.to_lowercase()) {
                 let k = composite(row, &key);
                 match known.get(&n) {
                     Some(seen) if *seen != k => {
@@ -238,7 +239,12 @@ impl RowSource {
                 continue;
             }
             let sheet_name = match named(row) {
-                Some(n) if shared.contains(&n) || known.get(&n).is_some_and(|seen| *seen != k) => {
+                Some(n)
+                    if {
+                        let l = n.to_lowercase();
+                        shared.contains(&l) || known.get(&l).is_some_and(|seen| *seen != k)
+                    } =>
+                {
                     format!("{n} ({k})")
                 }
                 Some(n) => n,
@@ -476,9 +482,14 @@ mod tests {
         // A later page knows the names of the pages before: a name owned
         // by another key there gets its key here.
         let mut known = AHashMap::new();
-        known.insert("First order".to_string(), "O-0".to_string());
+        known.insert("first order".to_string(), "O-0".to_string());
         let later = RowSource::build(&rs, &m, false, 0..1, &mut known).unwrap();
         assert_eq!(later.keys, ["First order (O-1)"]);
+        // A name that differs only by case is the same name to the graph.
+        let mut cased = rs.clone();
+        cased.rows[2][1] = json!("FIRST order");
+        let cased = RowSource::new(&cased, &m, false).unwrap();
+        assert_eq!(cased.keys, ["First order (O-1)", "FIRST order (O-2)"]);
         // By batches of one row: the same names.
         let last = RowSource::new_range(&rs, &m, false, 2..3).unwrap();
         assert_eq!(last.keys, ["First order (O-2)"]);

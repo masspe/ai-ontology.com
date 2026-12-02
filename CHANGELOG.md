@@ -8,6 +8,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- A sync failed with `duplicate concept name` on two rows whose names
+  differed only by case (`No de ligne` and `No de Ligne`): the sync told
+  shared names apart byte for byte while the graph compares them
+  lowercased. Both are compared lowercased now, and each gets its key.
+
 - A sync read the whole table in one statement, capped at 200 000 rows
   and bound by the source's timeout (`no answer within 60 s` on a large
   table). It now reads **keyset pages** of 10 000 rows on the key's
