@@ -8,7 +8,7 @@
 // queries (a trigger and a SELECT with blanks) that answer a question
 // live. Administrators. The sources are a rail on the left; the one
 // chosen fills the right: its mappings, its queries, its settings.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Card from "../components/Card";
 // @ts-expect-error JSX module
 import { useConfirm } from "../components/ConfirmDialog.jsx";
@@ -24,6 +24,7 @@ import {
   deleteSource,
   listSourceColumns,
   listSourceIndexes,
+  listJobs,
   listSources,
   listSourceTables,
   odbcCatalog,
@@ -37,6 +38,7 @@ import {
   uploadSourceFile,
   deleteConceptsBy,
   type DataSource,
+  type Job,
   type MappingPatch,
   type MappingSpec,
   type NamedQuery,
@@ -95,14 +97,50 @@ function ColumnPicker({ value, onChange, label, required }: { value: string[]; o
 
 /** What the last sync of a mapping did, in words: never run, done with
  * its counts, stopped, or failed with the reason and what that leaves. */
+const SYNC_POLL_MS = 1_000;
+
+/** The rows a mapping read last time: the scale of its bar until the job knows better. */
+function lastRows(m: MappingSpec): number | undefined {
+  const r = (m.last_report ?? {}) as { rows?: number };
+  return r.rows && r.rows > 0 ? r.rows : undefined;
+}
+
+/** A sync in progress: the rows read so far, in the status cell. */
+function SyncLive({ job, m }: { job: Job; m: MappingSpec }) {
+  const total = job.total ?? lastRows(m);
+  return (
+    <span>
+      <span className="badge badge-accent">{t("En cours")}</span>{" "}
+      {total ? t("{n} / {total} lignes lues…", { n: job.progress, total }) : t("{n} lignes lues…", { n: job.progress })}
+    </span>
+  );
+}
+
+/** A thin bar under the row: the share of rows read, or sliding when no
+ * total is known (a first sync reads in pages and learns its size at the end). */
+function SyncBar({ job, m }: { job: Job; m: MappingSpec }) {
+  const total = job.total ?? lastRows(m);
+  // Never full before the job ends: a table that grew would otherwise sit at 100 %.
+  const pct = total ? Math.min(99, Math.round((job.progress / total) * 100)) : null;
+  return (
+    <tr className="sync-bar-row">
+      <td colSpan={5}>
+        <div className={`sync-bar${pct === null ? " sync-bar-unknown" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} aria-label={t("Synchronisation en cours")}>
+          <div className="sync-bar-fill" style={pct === null ? undefined : { width: `${pct}%` }} />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
 function SyncStatus({ m }: { m: MappingSpec }) {
-  if (!m.last_run_at) return <span className="muted">{t("jamais")}</span>;
+  if (!m.last_run_at) return <span className="badge">○ {t("jamais")}</span>;
   const when = m.last_run_at.slice(0, 16).replace("T", " ");
   if (m.last_status === "ok") {
     const r = (m.last_report ?? {}) as { rows?: number; sheets_new?: number; sheets_updated?: number; unchanged?: number; skipped?: number; links?: number; duplicates?: number };
     return (
       <span>
-        <span className="badge badge-success">OK</span> {when}
+        <span className="badge badge-success">✓ OK</span> {when}
         <div className="muted">
           {t("{rows} lignes lues : {n} fiches créées, {u} mises à jour, {s} inchangées, {k} liens", {
             rows: r.rows ?? 0,
@@ -120,13 +158,13 @@ function SyncStatus({ m }: { m: MappingSpec }) {
   if (m.last_status === "cancelled") {
     return (
       <span>
-        <span className="badge badge-warn">{t("Arrêtée")}</span> {when}
+        <span className="badge badge-warn">■ {t("Arrêtée")}</span> {when}
       </span>
     );
   }
   return (
     <span>
-      <span className="badge badge-danger">{t("Échec")}</span> {when}
+      <span className="badge badge-danger">✕ {t("Échec")}</span> {when}
       <div className="error-banner" role="alert" style={{ marginTop: 6 }}>
         {m.last_status.replace(/^failed: /, "")}
       </div>
@@ -571,6 +609,41 @@ export default function Sources() {
   // The connection test of a source, shown beside its button: running,
   // or the last result.
   const [tests, setTests] = useState<Record<number, "busy" | { ok: true; ms: number } | { ok: false; error: string }>>({});
+  // The syncs running, by mapping id: followed every second until the job
+  // ends, then the source is reloaded for its last sync.
+  const [syncs, setSyncs] = useState<Record<number, Job>>({});
+  const syncsRef = useRef(syncs);
+  syncsRef.current = syncs;
+  const syncing = Object.keys(syncs).length > 0;
+  useEffect(() => {
+    if (!syncing) return;
+    const tick = async () => {
+      const jobs = await listJobs().then((r) => r.jobs).catch(() => null);
+      if (!jobs) return;
+      const next: Record<number, Job> = {};
+      let ended = false;
+      for (const [mid, j] of Object.entries(syncsRef.current)) {
+        const now = jobs.find((x) => x.id === j.id);
+        if (now && now.status === "running") next[Number(mid)] = now;
+        else ended = true;
+      }
+      setSyncs(next);
+      if (ended) await load();
+    };
+    const timer = window.setInterval(() => void tick(), SYNC_POLL_MS);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncing]);
+  const startSync = async (m: MappingSpec) => {
+    if (!selected) return;
+    try {
+      const { job } = await runMapping(selected.id, m.id);
+      setError(null);
+      setSyncs((x) => ({ ...x, [m.id]: { id: job, status: "running", progress: 0 } as Job }));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const test = async (s: DataSource) => {
     setTests((x) => ({ ...x, [s.id]: "busy" }));
     try {
@@ -795,7 +868,8 @@ export default function Sources() {
                       </thead>
                       <tbody>
                         {selected.mappings.map((m) => (
-                          <tr key={m.id}>
+                          <Fragment key={m.id}>
+                          <tr>
                             <td>
                               <strong>{m.name}</strong>
                               {m.schedule_minutes > 0 && <span className="muted"> · {t("toutes les {n} min", { n: m.schedule_minutes })}</span>}
@@ -805,14 +879,14 @@ export default function Sources() {
                             </td>
                             <td>{m.concept_type}</td>
                             <td>
-                              <SyncStatus m={m} />
+                              {syncs[m.id] ? <SyncLive job={syncs[m.id]} m={m} /> : <SyncStatus m={m} />}
                             </td>
                             <td className="actions">
                               <button className="btn-ghost-outline" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
                                 {NavIcon.eye} {t("Aperçu")}
                               </button>
-                              <button className="btn-ghost-outline btn-accent" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
-                                {NavIcon.refresh} {t("Synchroniser")}
+                              <button className="btn-ghost-outline btn-accent" disabled={Boolean(syncs[m.id])} onClick={() => void startSync(m)}>
+                                {NavIcon.refresh} {syncs[m.id] ? t("En cours…") : t("Synchroniser")}
                               </button>
                               <RowMenu
                                 items={[
@@ -849,6 +923,8 @@ export default function Sources() {
                               />
                             </td>
                           </tr>
+                          {syncs[m.id] && <SyncBar job={syncs[m.id]} m={m} />}
+                          </Fragment>
                         ))}
                       </tbody>
                     </table>

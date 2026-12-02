@@ -25,6 +25,7 @@ vi.mock("../api", async () => {
     createMapping: vi.fn(),
     updateMapping: vi.fn(),
     deleteMapping: vi.fn(),
+    listJobs: vi.fn(),
     deleteConceptsBy: vi.fn(),
     previewMapping: vi.fn(),
     runMapping: vi.fn(),
@@ -68,7 +69,7 @@ describe("Sources page", () => {
     expect(screen.getByRole("navigation", { name: "Sources" })).toHaveTextContent("Synchronisée le 2026-11-20 10:30");
     expect(screen.getByText("orders")).toBeInTheDocument();
     expect(screen.getByText(/toutes les 30 min/)).toBeInTheDocument();
-    expect(screen.getByText("OK")).toHaveClass("badge-success");
+    expect(screen.getByText("✓ OK")).toHaveClass("badge-success");
     expect(screen.getByText(/42 lignes lues : 0 fiches créées/)).toBeInTheDocument();
     // While the engine is asked, the button says so and waits; the result
     // takes its place, beside the button.
@@ -172,9 +173,20 @@ describe("Sources page", () => {
     expect(screen.getAllByText("id").some((e) => e.closest(".table-scroll"))).toBe(true);
     // Every row the server returned, not a first few.
     expect(document.querySelectorAll(".preview-table tbody tr")).toHaveLength(12);
+    // The sync: a bar under the row and the rows read, until the job ends;
+    // then the source is reloaded for its last sync.
+    m.runMapping.mockResolvedValue({ job: 7 });
+    m.listJobs.mockResolvedValue({ jobs: [{ id: 7, status: "running", progress: 40, total: 80 }] });
     fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
     await waitFor(() => expect(m.runMapping).toHaveBeenCalledWith(1, 1));
-    expect(await screen.findByText(/Synchronisation lancée/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "En cours…" })).toBeDisabled();
+    const bar = await screen.findByRole("progressbar", {}, { timeout: 3000 });
+    await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "50"), { timeout: 3000 });
+    expect(screen.getByText("40 / 80 lignes lues…")).toBeInTheDocument();
+    const loads = m.listSources.mock.calls.length;
+    m.listJobs.mockResolvedValue({ jobs: [{ id: 7, status: "done", progress: 80, total: 80 }] });
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(m.listSources.mock.calls.length).toBeGreaterThan(loads));
   });
 
   it("lists, adds, edits and tries a named query", async () => {
@@ -226,10 +238,10 @@ describe("Sources page", () => {
       }],
     });
     renderPage(<Sources />);
-    expect(await screen.findByText("Échec")).toHaveClass("badge-danger");
+    expect(await screen.findByText("✕ Échec")).toHaveClass("badge-danger");
     expect(screen.getByRole("alert")).toHaveTextContent("graph: duplicate concept name `X` for type `T`");
     expect(screen.getByText(/lots de 2 000 lignes écrits avant l'échec sont gardés/)).toBeInTheDocument();
-    expect(screen.getByText("Arrêtée")).toHaveClass("badge-warn");
+    expect(screen.getByText("■ Arrêtée")).toHaveClass("badge-warn");
     expect(screen.getByText(/10 lignes lues : 7 fiches créées, 1 mises à jour, 0 inchangées, 3 liens · 2 lignes sans clé ignorées · 4 doublons fusionnés/)).toBeInTheDocument();
   });
 

@@ -1403,6 +1403,14 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 /* The one column is pinned to the pane's width: a wide table scrolls in its box instead of widening the page. */
 /* Three controls per row on one line; the sync column is the one that wraps. */
 .sources-detail .table .actions { width: 1%; }
+/* The thin bar under a row that syncs. */
+.sync-bar-row td { padding: 0 !important; border-bottom: 1px solid var(--border); }
+.sync-bar-row:hover td { background: transparent !important; }
+.sync-bar { height: 3px; background: var(--accent-soft); overflow: hidden; }
+.sync-bar-fill { height: 100%; background: var(--accent); transition: width 0.6s ease; }
+.sync-bar-unknown .sync-bar-fill { width: 30%; animation: sync-slide 1.4s ease-in-out infinite; }
+@keyframes sync-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
+@media (prefers-reduced-motion: reduce) { .sync-bar-unknown .sync-bar-fill { animation: none; width: 100%; opacity: 0.5; } }
 .sources-detail .table .actions > * { margin-left: 6px; vertical-align: middle; }
 .row-menu { position: relative; display: inline-block; }
 .row-menu .account-menu { top: calc(100% + 4px); min-width: 200px; }

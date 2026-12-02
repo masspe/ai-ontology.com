@@ -27,7 +27,10 @@ All notable changes to this project are listed here. The format follows
   and try cards close with a red cross. The menu also opens the explorer
   on the mapping's type (« Voir les fiches ») and pauses a scheduled
   mapping (« Mettre en pause »: schedule set to manual). The two buttons
-  carry an icon; sync is in the accent colour.
+  carry an icon; sync is in the accent colour. A sync shows its progress
+  under its own row: a thin bar with the share of rows read (scaled on the
+  last sync's count until the job knows its total) and « n lignes lues… »
+  in the status cell; the row's last status carries a mark (✓ ○ ■ ✕).
 
 - A sync failed with `duplicate concept name` on two rows whose names
   differed only by case (`No de ligne` and `No de Ligne`): the sync told
