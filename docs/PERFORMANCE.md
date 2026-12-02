@@ -149,7 +149,7 @@ Localisés dans [`crates/graph/src/graph.rs`](../crates/graph/src/graph.rs).
 |---|---|---|
 | `concepts_sorted` | `RwLock<BTreeSet<(String, String, ConceptId)>>` | Itération ordonnée globale pour `GET /concepts` |
 | `concepts_by_type` | `DashMap<String, BTreeSet<(String, ConceptId)>>` | Fast path pour `?type=X` — label index à la Neo4j |
-| `name_trigrams` | `RwLock<AHashMap<[char; 3], BTreeSet<ConceptId>>>` | Inverted index trigrammes pour `?q=` (pg_trgm / ES ngram) |
+| `name_trigrams` | `RwLock<AHashMap<[char; 3], BTreeSet<ConceptId>>>` | Inverted index trigrammes pour `?q=` sur le nom et les `aliases` (pg_trgm / ES ngram) |
 | `relations_sorted` | `RwLock<BTreeSet<RelationId>>` | Itération ordonnée globale pour `GET /relations` |
 | `rules_sorted` | `RwLock<BTreeSet<(String, String, RuleId)>>` | Listing trié des règles |
 | `actions_sorted` | `RwLock<BTreeSet<(String, String, ActionId)>>` | Listing trié des actions |

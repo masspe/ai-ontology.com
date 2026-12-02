@@ -21,7 +21,9 @@
 //! variables and widget names without a symbol table.
 
 use async_trait::async_trait;
-use ontology_graph::{Cardinality, Concept, ConceptId, ConceptType, PropertyValue, RelationType};
+use ontology_graph::{
+    Cardinality, Concept, ConceptId, ConceptType, PropertyValue, RelationType, ALIASES,
+};
 use regex::{Regex, RegexBuilder};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -183,6 +185,20 @@ pub fn strip_comments(text: &str) -> String {
         }
     }
     out
+}
+
+/// The title without the screen's own code in front: `gl100 - Grand
+/// livre` → `Grand livre`, the name users call the screen by.
+fn title_alias(code: &str, title: &str) -> String {
+    let t = title.trim();
+    t.get(..code.len())
+        .filter(|head| head.eq_ignore_ascii_case(code))
+        .map(|_| {
+            t[code.len()..]
+                .trim_start_matches(|c: char| c == '-' || c == ':' || c == '–' || c.is_whitespace())
+        })
+        .unwrap_or(t)
+        .to_string()
 }
 
 fn clean_label(s: &str) -> String {
@@ -490,7 +506,7 @@ impl AblSource {
             Record::ConceptTypeDecl(ConceptType {
                 name: "Screen".into(),
                 description: "A screen of the ERP, named by its code (gl100): its title, folder tabs and menu entries; the window, browser and viewer programs behind it.".into(),
-                properties: Some(["code", "title", "tabs", "menu_items", "programs"].iter().map(|s| s.to_string()).collect()),
+                properties: Some(["code", "title", "aliases", "tabs", "menu_items", "programs"].iter().map(|s| s.to_string()).collect()),
                 ns: Some(XREF_NS.into()),
                 ..Default::default()
             }),
@@ -547,6 +563,10 @@ impl AblSource {
             if let Some(t) = &agg.title {
                 c = c.with_property("title", PropertyValue::from(t));
                 c.description = t.clone();
+                let alias = title_alias(&name, t);
+                if !alias.is_empty() && !alias.eq_ignore_ascii_case(&name) {
+                    c = c.with_property(ALIASES, PropertyValue::list([alias]));
+                }
             }
             out.push(Record::Concept(c));
             for p in agg.programs.iter().filter(|p| programs.contains(*p)) {

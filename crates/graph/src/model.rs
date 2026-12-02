@@ -95,6 +95,11 @@ fn looks_like_plain_number(t: &str) -> bool {
 
 pub type Property = (String, PropertyValue);
 
+/// The property that holds a sheet's other names, a list of texts: the
+/// label of a table or a field, the title of a screen. Readers fill it
+/// from the facts; the name search and the index read it.
+pub const ALIASES: &str = "aliases";
+
 /// A node in the graph. `name` is a human-readable label, unique per
 /// concept type, used as the natural-language anchor in RAG retrieval.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,6 +143,19 @@ impl Concept {
     }
 
     /// Concatenated text used for indexing (lexical + vector).
+    /// The sheet's other names, from its [`ALIASES`] property.
+    pub fn aliases(&self) -> Vec<String> {
+        match self.properties.get(ALIASES) {
+            Some(PropertyValue::List(items)) => items
+                .iter()
+                .filter_map(PropertyValue::as_text)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn indexable_text(&self) -> String {
         let mut s = String::with_capacity(self.name.len() + self.description.len() + 32);
         s.push_str(&self.name);
@@ -146,11 +164,22 @@ impl Concept {
             s.push_str(&self.description);
         }
         for (k, v) in &self.properties {
-            if let PropertyValue::Text(t) = v {
+            // Texts, and the texts of a list (aliases, tabs, menu entries):
+            // numbers, booleans and nested lists stay out of the index.
+            let text = match v {
+                PropertyValue::Text(t) => Some(t.clone()),
+                PropertyValue::List(items) => {
+                    let texts: Vec<&str> =
+                        items.iter().filter_map(PropertyValue::as_text).collect();
+                    (!texts.is_empty()).then(|| texts.join(", "))
+                }
+                _ => None,
+            };
+            if let Some(t) = text {
                 s.push_str(". ");
                 s.push_str(k);
                 s.push_str(": ");
-                s.push_str(t);
+                s.push_str(&t);
             }
         }
         s

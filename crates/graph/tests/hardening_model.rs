@@ -162,7 +162,8 @@ fn relation_rule_and_action_round_trip() {
 }
 
 /// `indexable_text` carries name, description and *textual* properties
-/// only — numbers, booleans and lists never leak into the lexical index.
+/// only — texts and the texts of a list; numbers, booleans and nested
+/// lists never leak into the lexical index.
 #[test]
 fn indexable_text_exposes_only_textual_properties() {
     let mut c = Concept::new(ConceptId(1), "Person", "Ada");
@@ -174,8 +175,12 @@ fn indexable_text_exposes_only_textual_properties() {
     assert!(text.starts_with("Ada. mathematician"));
     assert!(text.contains("text: héllo"));
     assert!(text.contains(". empty: "));
+    assert!(text.contains("mixed: a"), "{text}");
     assert!(
-        !text.contains("42") && !text.contains("true") && !text.contains("deep"),
+        !text.contains("42")
+            && !text.contains("true")
+            && !text.contains("deep")
+            && !text.contains("1"),
         "{text}"
     );
 }

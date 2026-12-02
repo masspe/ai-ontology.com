@@ -8,6 +8,15 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- A sheet's other names (`aliases`, a list property): the schema dump
+  fills a table's label and a field's label and column label, the
+  sources fill a screen's title without its code. The name search
+  (`?q=`, the Fiches filter) matches them like the name, on the trigram
+  index and on the short-needle scan, and they stay resident with the
+  name so no payload is read; the lexical and vector index read the
+  texts of a list property (aliases, tabs, menu entries) as they read a
+  text; the sheet page shows them as chips. Declared on Table, Field
+  and Screen.
 - Importer › Code d'un logiciel: the compiler's cross-references, the
   schema dumps (one per database), the sources and the help imported
   from the server's disk as one job, in that order, followed with a thin

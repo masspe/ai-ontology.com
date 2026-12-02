@@ -91,6 +91,14 @@ the three can run in any order and repeatedly.
    descriptions, indexes become keys, triggers become `fires_on`, and the
    fields no program touches exist too.
 
+The words users know a sheet by travel as its `aliases`, a list the readers
+fill from the facts: a table's label and a field's label and column label
+from the dump, a screen's title without its code from the sources
+(`gl100 - Grand livre` → `Grand livre`). The name search (`?q=`, the Fiches
+filter) matches them like the name, the index reads them like any text, and
+the sheet shows them as chips. Nothing is guessed: no alias without a fact
+behind it.
+
 The same readers run from the web app (Importer › Code d'un logiciel) as
 one job, in the order xref → df → abl → docs, on paths under the folders
 the server was started with (`--import-root`); nothing is uploaded.

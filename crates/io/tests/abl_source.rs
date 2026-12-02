@@ -146,6 +146,11 @@ async fn abl_import_adds_screens_and_joins_to_an_xref_graph() {
         Some(&text("gl100 - Grand livre"))
     );
     assert_eq!(
+        screen.properties.get("aliases"),
+        Some(&list(&["Grand livre"])),
+        "the title without the code: the name users call the screen by"
+    );
+    assert_eq!(
         screen.properties.get("tabs"),
         Some(&list(&["Liste", "Compte", "Cumuls"])),
         "browser tabs first, then the window's own"

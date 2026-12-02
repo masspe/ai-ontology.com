@@ -126,7 +126,9 @@ export default function ConceptSheet() {
   }
   if (!concept) return <p className="muted">{t("Chargement…")}</p>;
 
-  const props = Object.entries(concept.properties ?? {}).filter(([k]) => k !== "source_file" && k !== "lang");
+  const props = Object.entries(concept.properties ?? {}).filter(([k]) => k !== "source_file" && k !== "lang" && k !== "aliases");
+  // The other names of the sheet (a table's label, a screen's title): chips under the description.
+  const aliases = Array.isArray(concept.properties?.aliases) ? concept.properties.aliases.map(String).filter(Boolean) : [];
   const sourceFile = text(concept.properties?.source_file);
   const origin = files.filter((f) => f.name === sourceFile || (f.kind === "text" && f.name === concept.name));
   const outgoing = relations.filter((r) => r.source === id);
@@ -189,6 +191,13 @@ export default function ConceptSheet() {
             <>
               <h1 className="page-title sheet-name">{concept.name}</h1>
               <p className="page-subtitle sheet-desc">{concept.description || t("Pas de description.")}</p>
+              {aliases.length > 0 && (
+                <p className="citations" aria-label={t("Autres noms")}>
+                  {aliases.map((a) => (
+                    <span key={a} className="sheet-chip">{a}</span>
+                  ))}
+                </p>
+              )}
               {(concept.labels ?? []).length > 0 && (
                 <p className="sheet-labels" aria-label={t("Labels d'accès")}>
                   {(concept.labels ?? []).map((l) => (

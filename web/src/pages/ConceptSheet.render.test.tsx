@@ -33,7 +33,7 @@ const acme = {
   concept_type: "Entreprise",
   name: "Acme SA",
   description: "Sous-traitant électricité",
-  properties: { ville: "Genève", montant: 1200.5, tags: ["a", "b"], source_file: "contrat.pdf", lang: "fr" },
+  properties: { ville: "Genève", montant: 1200.5, tags: ["a", "b"], source_file: "contrat.pdf", lang: "fr", aliases: ["Ada L.", "la comtesse"] },
 };
 
 beforeEach(() => {
@@ -88,6 +88,9 @@ describe("ConceptSheet", () => {
     expect(screen.getByText("1200.5")).toBeInTheDocument();
     expect(screen.getByText("a, b")).toBeInTheDocument();
     expect(screen.queryByText("source_file")).toBeNull();
+    // The other names are chips under the description, not a row of the table.
+    expect(screen.getByLabelText("Autres noms")).toHaveTextContent("Ada L.la comtesse");
+    expect(screen.queryByText("aliases")).toBeNull();
     // Origin: the file it was imported from.
     expect(screen.getByRole("link", { name: "contrat.pdf" })).toHaveAttribute("href", "/files");
     expect(screen.queryByText("autre.pdf")).toBeNull();

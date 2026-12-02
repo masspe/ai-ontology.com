@@ -18,7 +18,7 @@
 //! finds the table; the indexes become the table's keys.
 
 use async_trait::async_trait;
-use ontology_graph::{Concept, ConceptId, PropertyValue};
+use ontology_graph::{Concept, ConceptId, PropertyValue, ALIASES};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -267,6 +267,8 @@ impl DfSource {
             if let Some(v) = non_empty(&t.description) {
                 table = table.with_property("label", v);
                 table.description = t.description.clone();
+                // The label is the name users know the table by.
+                table = table.with_property(ALIASES, PropertyValue::list([&t.description]));
             }
             if let Some(v) = non_empty(&t.dump_name) {
                 table = table.with_property("dump_name", v);
@@ -310,6 +312,19 @@ impl DfSource {
                     if let Some(v) = non_empty(v) {
                         c = c.with_property(k, v);
                     }
+                }
+                // The labels are the names users know the field by.
+                let mut aliases: Vec<&String> = Vec::new();
+                for a in [&f.label, &f.column_label] {
+                    if !a.is_empty() && !a.eq_ignore_ascii_case(&f.name) && !aliases.contains(&a) {
+                        aliases.push(a);
+                    }
+                }
+                if !aliases.is_empty() {
+                    c = c.with_property(
+                        ALIASES,
+                        PropertyValue::list(aliases.iter().map(|a| a.as_str())),
+                    );
                 }
                 for (k, v) in [
                     ("decimals", f.decimals),

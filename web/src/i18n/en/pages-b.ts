@@ -440,4 +440,5 @@ export const pagesB: Record<string, string> = {
   "illisibles": "unreadable",
   "rattachés": "attached",
   "sans fiche": "without a sheet",
+  "Autres noms": "Other names",
 };

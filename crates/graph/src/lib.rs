@@ -25,7 +25,7 @@ pub use graph::{BulkLoad, BulkLoadReport, ConceptKey, Loc, OntologyGraph, Payloa
 pub use id::{ActionId, ConceptId, IdWatermarks, RelationId, RuleId, MAX_CONCEPT_ID};
 pub use model::{
     Action, ActionPatch, Concept, ConceptPatch, Property, PropertyValue, Relation, RelationPatch,
-    Rule, RulePatch,
+    Rule, RulePatch, ALIASES,
 };
 pub use schema::{
     is_valid_ns, ActionType, Cardinality, ConceptType, Ontology, RelationType, RuleType,

@@ -145,7 +145,10 @@ Implemented in `crates/index`.
 * **Trigram substring index** (`graph.rs`): concept-name substring search uses
   a `[char; 3]` trigram inverted index; matching intersects the candidate sets
   for the query's trigrams instead of scanning every name (it falls back to a
-  linear scan only for queries shorter than 3 chars).
+  linear scan only for queries shorter than 3 chars). A sheet's other names
+  (its `aliases` property: a table's label, a screen's title) are indexed
+  with its name and stay resident with it, so `?q=` finds a sheet by a name
+  users know without reading a payload.
 
 ## Graph algorithms
 

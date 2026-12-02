@@ -73,6 +73,11 @@ async fn the_dump_describes_the_tables_and_fields_the_code_touches() {
     );
     assert_eq!(text(&t, "label"), "Variables de salaire");
     assert_eq!(
+        t.properties["aliases"],
+        PropertyValue::list(["Variables de salaire"]),
+        "the label is an alias: the name search finds the table by it"
+    );
+    assert_eq!(
         text(&t, "db"),
         "appdb",
         "the cross-reference's properties survive the merge"
@@ -90,6 +95,11 @@ async fn the_dump_describes_the_tables_and_fields_the_code_touches() {
     assert_eq!(f.description, "Numéro de société");
     assert_eq!(text(&f, "data_type"), "integer");
     assert_eq!(text(&f, "column_label"), "Sté");
+    assert_eq!(
+        f.properties["aliases"],
+        PropertyValue::list(["Numéro de société", "Sté"]),
+        "label and column label, both aliases"
+    );
     assert_eq!(
         text(&f, "table"),
         "appdb.payvar",

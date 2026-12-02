@@ -89,10 +89,14 @@ struct Slot {
     /// Security labels stay resident: visibility is computed from them
     /// without reading a payload.
     labels: Vec<String>,
+    /// The other names (`aliases` property) stay resident too: the name
+    /// search matches them without reading a payload.
+    aliases: Vec<String>,
 }
 
 impl Slot {
     fn new(c: Concept) -> Self {
+        let aliases = c.aliases();
         Self {
             concept_type: c.concept_type,
             name: c.name,
@@ -102,7 +106,18 @@ impl Slot {
                 properties: c.properties,
             }),
             labels: c.labels,
+            aliases,
         }
+    }
+
+    /// `true` when the name or one of the aliases contains `needle`
+    /// (already lowercased).
+    fn name_matches(&self, needle: &str) -> bool {
+        self.name.to_lowercase().contains(needle)
+            || self
+                .aliases
+                .iter()
+                .any(|a| a.to_lowercase().contains(needle))
     }
 
     /// The concept as held here: complete while resident, without its
@@ -435,6 +450,14 @@ impl OntologyGraph {
         }
     }
 
+    /// The slot's name and aliases out of the trigram index.
+    fn deindex_slot_names(&self, slot: &Slot, id: ConceptId) {
+        self.deindex_name_trigrams(&slot.name, id);
+        for a in &slot.aliases {
+            self.deindex_name_trigrams(a, id);
+        }
+    }
+
     fn deindex_name_trigrams(&self, name: &str, id: ConceptId) {
         if !self.derived() {
             return;
@@ -507,8 +530,10 @@ impl OntologyGraph {
                 .entry(c.concept_type.clone())
                 .or_default()
                 .push((c.name.clone(), id));
-            for g in trigrams(&c.name) {
-                grams.entry(g).or_default().push(id);
+            for name in std::iter::once(&c.name).chain(c.aliases.iter()) {
+                for g in trigrams(name) {
+                    grams.entry(g).or_default().push(id);
+                }
             }
         }
         // `BTreeSet::from_iter` sorts and deduplicates (bulk build), so no
@@ -876,6 +901,7 @@ impl OntologyGraph {
         let sort_key = (concept.concept_type.clone(), concept.name.clone(), id);
         let new_name = concept.name.clone();
         let mut slot = Slot::new(concept);
+        let new_aliases = slot.aliases.clone();
         // Write-ahead: a location recorded before the concept arrived.
         let pending = self.pending_locs.lock().remove(&id);
         slot.loc = pending.or(prev_loc);
@@ -891,8 +917,8 @@ impl OntologyGraph {
                     if let Some(mut bucket) = self.concepts_by_type.get_mut(&prev.concept_type) {
                         bucket.remove(&(prev.name.clone(), id));
                     }
-                    self.deindex_name_trigrams(&prev.name, id);
                 }
+                self.deindex_slot_names(&prev, id);
             }
             self.concepts_sorted.write().insert(sort_key.clone());
             self.concepts_by_type
@@ -900,6 +926,9 @@ impl OntologyGraph {
                 .or_default()
                 .insert((sort_key.1, id));
             self.index_name_trigrams(&new_name, id);
+            for a in &new_aliases {
+                self.index_name_trigrams(a, id);
+            }
             self.bump_concepts_gen();
         }
         Ok(id)
@@ -1579,8 +1608,20 @@ impl OntologyGraph {
                 self.index_name_trigrams(&updated.name, id);
             }
         }
+        let aliases = updated.aliases();
         entry.name = updated.name;
         entry.labels = updated.labels;
+        if aliases != entry.aliases {
+            if self.derived() {
+                for a in &entry.aliases {
+                    self.deindex_name_trigrams(a, id);
+                }
+                for a in &aliases {
+                    self.index_name_trigrams(a, id);
+                }
+            }
+            entry.aliases = aliases;
+        }
         entry.payload = Some(Payload {
             description: updated.description,
             properties: updated.properties,
@@ -1652,7 +1693,7 @@ impl OntologyGraph {
             if let Some(mut bucket) = self.concepts_by_type.get_mut(&concept.concept_type) {
                 bucket.remove(&(concept.name.clone(), id));
             }
-            self.deindex_name_trigrams(&concept.name, id);
+            self.deindex_slot_names(&concept, id);
         }
 
         let mut removed: Vec<RelationId> = Vec::new();
@@ -2330,7 +2371,7 @@ impl OntologyGraph {
                             continue;
                         }
                     }
-                    if !c.name.to_lowercase().contains(needle) {
+                    if !c.name_matches(needle) {
                         continue;
                     }
                     if c.payload.is_none() {
@@ -2380,7 +2421,9 @@ impl OntologyGraph {
                 return true;
             }
             if let Some(n) = name_substring_lowercase {
-                if !name.to_lowercase().contains(n) {
+                if !name.to_lowercase().contains(n)
+                    && !self.concepts.get(id).is_some_and(|c| c.name_matches(n))
+                {
                     return true;
                 }
             }
