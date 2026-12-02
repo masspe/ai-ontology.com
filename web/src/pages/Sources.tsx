@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import Card from "../components/Card";
 // @ts-expect-error JSX module
 import { useConfirm } from "../components/ConfirmDialog.jsx";
+import RowMenu from "../components/RowMenu";
 import {
   createMapping,
   createNamedQuery,
@@ -804,40 +805,40 @@ export default function Sources() {
                               <SyncStatus m={m} />
                             </td>
                             <td className="actions">
-                              <button className="btn-ghost" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
+                              <button className="btn-ghost-outline" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
                                 {t("Aperçu")}
                               </button>
-                              <button className="btn-ghost" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
+                              <button className="btn-ghost-outline" onClick={() => run(() => runMapping(selected.id, m.id), t("Synchronisation lancée — suivez-la dans la barre du haut."))}>
                                 {t("Synchroniser")}
                               </button>
-                              <button
-                                className="btn-ghost"
-                                onClick={async () => {
-                                  const filter = { concept_type: m.concept_type, source: `${selected.name}/${m.name}` };
-                                  const count = (await deleteConceptsBy(filter, true).catch(() => ({ matched: 0 }))).matched;
-                                  if (
-                                    await confirm({
-                                      title: t("Supprimer les fiches de ce mapping ?"),
-                                      message: t("{n} fiches de type {type} venues de ce mapping seront supprimées avec leurs liens. Le mapping reste ; une synchronisation les recrée.", { n: count, type: m.concept_type }),
-                                      danger: true,
-                                    })
-                                  )
-                                    void run(() => deleteConceptsBy(filter), t("Fiches supprimées."));
-                                }}
-                              >
-                                {t("Supprimer les fiches")}
-                              </button>
-                              <button className="btn-ghost" onClick={() => setMappingFor({ source: selected, mapping: m })}>
-                                {t("Modifier")}
-                              </button>
-                              <button
-                                className="btn-ghost"
-                                onClick={async () => {
-                                  if (await confirm({ title: t("Supprimer le mapping ?"), message: m.name, danger: true })) void run(() => deleteMapping(selected.id, m.id));
-                                }}
-                              >
-                                {t("Supprimer")}
-                              </button>
+                              <RowMenu
+                                items={[
+                                  { label: t("Modifier"), onClick: () => setMappingFor({ source: selected, mapping: m }) },
+                                  {
+                                    label: t("Supprimer les fiches"),
+                                    danger: true,
+                                    onClick: async () => {
+                                      const filter = { concept_type: m.concept_type, source: `${selected.name}/${m.name}` };
+                                      const count = (await deleteConceptsBy(filter, true).catch(() => ({ matched: 0 }))).matched;
+                                      if (
+                                        await confirm({
+                                          title: t("Supprimer les fiches de ce mapping ?"),
+                                          message: t("{n} fiches de type {type} venues de ce mapping seront supprimées avec leurs liens. Le mapping reste ; une synchronisation les recrée.", { n: count, type: m.concept_type }),
+                                          danger: true,
+                                        })
+                                      )
+                                        void run(() => deleteConceptsBy(filter), t("Fiches supprimées."));
+                                    },
+                                  },
+                                  {
+                                    label: t("Supprimer"),
+                                    danger: true,
+                                    onClick: async () => {
+                                      if (await confirm({ title: t("Supprimer le mapping ?"), message: m.name, danger: true })) void run(() => deleteMapping(selected.id, m.id));
+                                    },
+                                  },
+                                ]}
+                              />
                             </td>
                           </tr>
                         ))}
@@ -894,20 +895,23 @@ export default function Sources() {
                               <code>{q.sql}</code>
                             </td>
                             <td className="actions">
-                              <button className="btn-ghost" onClick={() => setTrying({ source: selected.id, query: q, question: "" })}>
+                              <button className="btn-ghost-outline" onClick={() => setTrying({ source: selected.id, query: q, question: "" })}>
                                 {t("Essayer")}
                               </button>
-                              <button className="btn-ghost" onClick={() => setQueryFor({ source: selected, query: q })}>
+                              <button className="btn-ghost-outline" onClick={() => setQueryFor({ source: selected, query: q })}>
                                 {t("Modifier")}
                               </button>
-                              <button
-                                className="btn-ghost"
-                                onClick={async () => {
-                                  if (await confirm({ title: t("Supprimer la requête ?"), message: q.name, danger: true })) void run(() => deleteNamedQuery(selected.id, q.id));
-                                }}
-                              >
-                                {t("Supprimer")}
-                              </button>
+                              <RowMenu
+                                items={[
+                                  {
+                                    label: t("Supprimer"),
+                                    danger: true,
+                                    onClick: async () => {
+                                      if (await confirm({ title: t("Supprimer la requête ?"), message: q.name, danger: true })) void run(() => deleteNamedQuery(selected.id, q.id));
+                                    },
+                                  },
+                                ]}
+                              />
                             </td>
                           </tr>
                         ))}
@@ -938,7 +942,7 @@ export default function Sources() {
           ) : null}
 
           {trying && (
-            <Card title={t("Essayer : {name}", { name: trying.query.name })} actions={<button className="btn-ghost" onClick={() => setTrying(null)}>{t("Fermer")}</button>}>
+            <Card title={t("Essayer : {name}", { name: trying.query.name })} actions={<button className="icon-btn icon-btn-danger" onClick={() => setTrying(null)} aria-label={t("Fermer")} title={t("Fermer")}>✕</button>}>
               <form
                 style={{ display: "flex", gap: 8 }}
                 onSubmit={(e) => {
@@ -967,7 +971,7 @@ export default function Sources() {
           )}
 
           {preview && (
-            <Card title={t("Aperçu : {name}", { name: preview.mapping })} actions={<button className="btn-ghost" onClick={() => setPreview(null)}>{t("Fermer")}</button>}>
+            <Card title={t("Aperçu : {name}", { name: preview.mapping })} actions={<button className="icon-btn icon-btn-danger" onClick={() => setPreview(null)} aria-label={t("Fermer")} title={t("Fermer")}>✕</button>}>
               <p className="muted">
                 {t("{sheets} fiche(s), {links} lien(s), {skipped} ligne(s) sans clé, sur les 50 premières lignes.", {
                   sheets: preview.data.sheets.length,

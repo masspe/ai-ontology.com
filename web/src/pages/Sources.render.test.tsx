@@ -398,7 +398,8 @@ describe("Sources page", () => {
     m.updateMapping.mockResolvedValue({});
     renderPage(<Sources />);
     await screen.findAllByText("erp");
-    fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Modifier" }));
     await screen.findByLabelText("Mapping name");
     const pk = await screen.findByRole("button", { name: /pk: tbl, id/ });
     expect(pk).toHaveAttribute("title", "Index unique");
@@ -417,7 +418,9 @@ describe("Sources page", () => {
     m.deleteConceptsBy.mockImplementation(async (_f: unknown, dryRun?: boolean) => ({ matched: 42, deleted: dryRun ? 0 : 42, relations: 0, missing: [] }));
     renderPage(<Sources />);
     await screen.findAllByText("erp");
-    fireEvent.click(screen.getByRole("button", { name: "Supprimer les fiches" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Supprimer les fiches" }));
+    expect(screen.queryByRole("menu")).toBeNull();
     await screen.findByRole("dialog");
     expect(screen.getByText(/42 fiches de type Order venues de ce mapping/)).toBeInTheDocument();
     expect(m.deleteConceptsBy).toHaveBeenCalledWith({ concept_type: "Order", source: "erp/orders" }, true);
@@ -431,7 +434,8 @@ describe("Sources page", () => {
     m.listSourceColumns.mockRejectedValue(new Error("no such table"));
     renderPage(<Sources />);
     await screen.findAllByText("erp");
-    fireEvent.click(screen.getAllByRole("button", { name: "Modifier" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Modifier" }));
     expect(await screen.findByLabelText("Mapping name")).toHaveValue("orders");
     await waitFor(() => expect(m.listSourceColumns).toHaveBeenCalledWith(1, "dbo.orders"));
     fireEvent.change(screen.getByLabelText("Name column (default: the key)"), { target: { value: "label" } });
@@ -467,20 +471,23 @@ describe("Sources page", () => {
     m.deleteNamedQuery.mockRejectedValue(new Error("query in use"));
     renderPage(<Sources />);
     await screen.findAllByText("erp");
-    const remove = async (i: number, answer: string) => {
-      fireEvent.click(screen.getAllByRole("button", { name: "Supprimer" })[i]);
+    // A row's Supprimer is behind its ⋯ menu; the source's is in the header.
+    const removeRow = async (answer: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "Plus d'actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Supprimer" }));
       fireEvent.click(await screen.findByRole("button", { name: answer }));
     };
-    await remove(1, "Annuler");
+    await removeRow("Annuler");
     await waitFor(() => expect(screen.queryByText("Supprimer le mapping ?")).toBeNull());
     expect(m.deleteMapping).not.toHaveBeenCalled();
-    await remove(1, "Confirmer");
+    await removeRow("Confirmer");
     await waitFor(() => expect(m.deleteMapping).toHaveBeenCalledWith(1, 1));
     fireEvent.click(screen.getByRole("tab", { name: "Requêtes nommées (1)" }));
-    await remove(1, "Confirmer");
+    await removeRow("Confirmer");
     await waitFor(() => expect(m.deleteNamedQuery).toHaveBeenCalledWith(1, 1));
     expect(await screen.findByText("query in use")).toBeInTheDocument();
-    await remove(0, "Confirmer");
+    fireEvent.click(screen.getByRole("button", { name: "Supprimer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirmer" }));
     await waitFor(() => expect(m.deleteSource).toHaveBeenCalledWith(1));
   });
 

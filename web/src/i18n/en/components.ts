@@ -251,4 +251,5 @@ export const components: Record<string, string> = {
   "Demandée par": "Asked by",
   "{n} ligne(s) au plus": "{n} row(s) at most",
   "{n} ligne(s) modifiée(s)": "{n} row(s) changed",
+  "Plus d'actions": "More actions",
 };
