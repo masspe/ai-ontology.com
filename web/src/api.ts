@@ -877,6 +877,20 @@ export const cancelJob = (id: number) =>
 /** The finished jobs leave the list; the running ones stay. */
 export const clearJobs = () => http<{ cleared: number }>("/jobs", { method: "DELETE", headers: headers() });
 
+// ---- Code import ----------------------------------------------------------
+
+/** What `POST /imports/code` reads, as paths on the server's disk. */
+export interface CodeImportSpec {
+  xref_dir?: string;
+  xref_roots?: string[];
+  df?: { path: string; db: string }[];
+  abl_dir?: string;
+  docs?: { dir: string; concept_type: string; key?: string; fallback_type?: string };
+}
+/** The folders the server may import from, and the import running if one is. */
+export const codeImportInfo = () => http<{ roots: string[]; running: number | null }>("/imports/code");
+export const startCodeImport = (spec: CodeImportSpec) => http<{ job: number }>("/imports/code", jsonInit("POST", spec));
+
 // ---- Data sources ---------------------------------------------------------
 
 /** A foreign-key column that becomes a link to a sheet of `target_type`. */

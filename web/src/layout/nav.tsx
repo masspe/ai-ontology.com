@@ -27,6 +27,7 @@ export const NavIcon = {
   shield: svg(<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></>),
   bolt: svg(<path d="M13 2 3 14h8l-1 8 10-12h-8l1-8z" />),
   settings: svg(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>),
+  code: svg(<><path d="m8 7-5 5 5 5" /><path d="m16 7 5 5-5 5" /><path d="m14 4-4 16" /></>),
 };
 
 export interface NavItem {
@@ -110,6 +111,17 @@ export const NAV_GROUPS: NavGroup[] = [
         tour: "importer",
         get guide() {
           return t("Une base ou un fichier dont le graphe est tenu à jour : chaque table devient des fiches, à la main ou toutes les N minutes.");
+        },
+      },
+      {
+        to: "/import-code",
+        get label() {
+          return t("Code d'un logiciel");
+        },
+        icon: NavIcon.code,
+        tour: "importer",
+        get guide() {
+          return t("Le code d'un logiciel lu depuis le disque du serveur : références croisées du compilateur, schémas des bases, sources, aide. Les fiches Table, Champ, Programme, Écran et leurs liens, à l'identique à chaque import.");
         },
       },
       {

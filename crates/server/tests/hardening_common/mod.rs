@@ -200,6 +200,29 @@ pub async fn call(
     (status, parse(&bytes))
 }
 
+/// `call` as a signed-in user (a bearer token), or anonymous with `None`.
+pub async fn call_as(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let body = match body {
+        Some(v) => {
+            req = req.header("content-type", "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let (status, _, bytes) = send(app, req.body(body).unwrap()).await;
+    (status, parse(&bytes))
+}
+
 pub async fn get(app: &Router, uri: &str) -> (StatusCode, Value) {
     call(app, "GET", uri, None).await
 }

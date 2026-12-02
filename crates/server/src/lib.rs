@@ -25,6 +25,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod imports;
 mod ingest_review;
 pub mod jobs;
 pub mod oidc;
@@ -111,6 +112,9 @@ pub struct AppState {
     /// Where `POST /backup` copies the store (`serve --backup-dir`). The
     /// destination is the operator's, never the caller's: `None` refuses.
     pub backup_dir: Option<PathBuf>,
+    /// Folders the web app may import a software's code from; none by
+    /// default, so the server reads no file for a request.
+    pub import_roots: Vec<PathBuf>,
     /// Hidden sheets per clearance set, per generation.
     pub visibility: Arc<VisibilityCache>,
     /// Background jobs (syncs, re-indexes): `jobs::Jobs::open` in
@@ -145,6 +149,7 @@ impl AppState {
             writer: Arc::new(tokio::sync::Mutex::new(())),
             memory_plan: Arc::new(PlRwLock::new(None)),
             backup_dir: None,
+            import_roots: Vec::new(),
             visibility: Arc::new(VisibilityCache::default()),
             jobs: Arc::new(jobs::Jobs::in_memory()),
             sources: Arc::new(sources::SourceStore::in_memory()),
@@ -1340,6 +1345,7 @@ fn build_router_inner(state: AppState, cfg: RouterConfig) -> Router {
     let protected = protected.merge(reader);
     let protected = protected.merge(jobs::routes(settings_jobs.clone()));
     let protected = protected.merge(sources::routes(state_for_sources.clone()));
+    let protected = protected.merge(imports::routes(state_for_sources.clone()));
     let protected = protected.merge(writeback::routes(state_for_sources.clone()));
     let protected = match &audit {
         Some(log) => {

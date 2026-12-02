@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
 use axum::Router;
+use hardening_common::call_as as call;
 use hardening_common::*;
 use http::{Request, StatusCode};
 use ontology_graph::{ConceptType, Ontology, OntologyGraph, RelationType};
@@ -133,32 +134,6 @@ async fn world_on(tag: &str, store: Arc<dyn Store>) -> World {
         dir,
         orders,
     }
-}
-
-async fn call(
-    app: &Router,
-    method: &str,
-    uri: &str,
-    token: Option<&str>,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let mut req = Request::builder().method(method).uri(uri);
-    if let Some(t) = token {
-        req = req.header("authorization", format!("Bearer {t}"));
-    }
-    let req = match body {
-        Some(b) => req
-            .header("content-type", "application/json")
-            .body(Body::from(b.to_string()))
-            .unwrap(),
-        None => req.body(Body::empty()).unwrap(),
-    };
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let bytes = to_bytes(resp.into_body(), 1 << 22).await.unwrap();
-    let v = serde_json::from_slice(&bytes)
-        .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-    (status, v)
 }
 
 async fn wait_job(w: &World, id: u64) -> Value {

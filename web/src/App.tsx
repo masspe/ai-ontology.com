@@ -16,6 +16,7 @@ import Actions from "./pages/Actions";
 import Settings from "./pages/Settings";
 import Access from "./pages/Access";
 import Sources from "./pages/Sources";
+import ImportCode from "./pages/ImportCode";
 // @ts-expect-error JSX module
 import Login from "./pages/Login.jsx";
 // @ts-expect-error JSX module
@@ -52,6 +53,7 @@ export default function App() {
             <Route path="settings" element={<Settings />} />
             <Route path="access" element={<Access />} />
             <Route path="sources" element={<Sources />} />
+            <Route path="import-code" element={<ImportCode />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>

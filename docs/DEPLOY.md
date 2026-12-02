@@ -59,6 +59,7 @@ Useful binary options (in `command:`):
 | `--seed /path` | load an example (schema + JSONL) into an empty store, once |
 | `--web /srv/web` | folder of the built interface (the one in the image) |
 | `--backup-dir /backups` | folder where `POST /backup` copies the store (image default; §5) |
+| `--import-root /corpus` | a folder the web app may import a software's code from (Importer › Code d'un logiciel: cross-references, schema dumps, sources, help); repeatable; without it the page says so and `POST /imports/code` answers 400. The server reads no other file for a request |
 
 ## 3. First account and following accounts
 

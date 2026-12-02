@@ -91,6 +91,10 @@ the three can run in any order and repeatedly.
    descriptions, indexes become keys, triggers become `fires_on`, and the
    fields no program touches exist too.
 
+The same readers run from the web app (Importer › Code d'un logiciel) as
+one job, in the order xref → df → abl → docs, on paths under the folders
+the server was started with (`--import-root`); nothing is uploaded.
+
 Three rules travel with the model as prompt hints (not executed logic):
 a table change impacts its writers first; an include change impacts every
 program including it; a question about an area is answered at module

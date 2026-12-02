@@ -6,6 +6,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Importer › Code d'un logiciel: the compiler's cross-references, the
+  schema dumps (one per database), the sources and the help imported
+  from the server's disk as one job, in that order, followed with a thin
+  bar and reported by step; the search index is rebuilt at the end. The
+  paths must lie under a folder the server was started with
+  (`--import-root`, repeatable): nothing is uploaded, and the server
+  reads no other file for a request. Administrators only; one import at
+  a time. The CLI's `ingest` shares the readers' options
+  (`IngestOptions::software`).
+
 ### Fixed
 
 - The toast API was a new object on every render, so an effect that

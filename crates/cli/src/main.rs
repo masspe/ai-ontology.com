@@ -416,6 +416,11 @@ enum Cmd {
         /// route answers 400.
         #[arg(long)]
         backup_dir: Option<PathBuf>,
+        /// A folder the web app may import a software's code from
+        /// (cross-references, schema dumps, sources, help): repeatable.
+        /// Without it `POST /imports/code` answers 400.
+        #[arg(long)]
+        import_root: Vec<PathBuf>,
         /// Audit log of the writes (one JSON line per successful write with
         /// its caller, read by `GET /audit`). Defaults to `<data>/audit.jsonl`
         /// when `--data` is given; `--no-audit` turns it off.
@@ -705,30 +710,9 @@ async fn real_main() -> Result<()> {
             if sync && !(xref || abl || df) {
                 anyhow::bail!("--sync goes with --xref, --abl or --df");
             }
-            // The erp importers are idempotent by construction: a recompile
-            // is a re-import. They write the same sheets (a table is in the
-            // cross-reference and in the schema dump), so an upsert merges;
-            // `--sync` also deletes what the files no longer say.
-            let erp_opts = IngestOptions {
-                upsert: true,
-                prune: sync,
-                merge_properties: true,
-                prune_max_fraction: if sync_force { 1.0 } else { 0.25 },
-                // The schema dump owns the tables and fields the code never
-                // touches: a cross-reference sync must not take them away.
-                prune_keep: if xref {
-                    &[
-                        "Database",
-                        "Table",
-                        "Field",
-                        "has_field",
-                        "in_database",
-                        "fires_on",
-                    ]
-                } else {
-                    &[]
-                },
-            };
+            // A recompile is a re-import: upsert and merge; `--sync` also
+            // deletes what the files no longer say.
+            let erp_opts = IngestOptions::software(sync, sync_force, xref);
             if let Some(p) = ontology {
                 let raw = tokio::fs::read_to_string(&p).await?;
                 let onto: Ontology = serde_json::from_str(&raw)?;
@@ -1187,6 +1171,7 @@ async fn real_main() -> Result<()> {
             users_file,
             allow_signup,
             backup_dir,
+            import_root,
             audit_log,
             no_audit,
             audit_questions,
@@ -1253,6 +1238,7 @@ async fn real_main() -> Result<()> {
                 tracing::info!(dir = %dir.display(), "POST /backup enabled");
             }
             state.backup_dir = backup_dir;
+            state.import_roots = import_root;
             let audit_path = audit_log.or_else(|| cli.data.as_ref().map(|d| d.join("audit.jsonl")));
             let audit = match (no_audit, audit_path) {
                 (false, Some(path)) => {

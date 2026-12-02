@@ -218,6 +218,35 @@ pub struct IngestOptions {
 /// anything; the prune guard does not apply.
 pub const PRUNE_GUARD_MIN_SHEETS: usize = 20;
 
+impl IngestOptions {
+    /// The software readers (cross-references, schema dump, sources,
+    /// documents) are idempotent by construction: a recompile is a
+    /// re-import that upserts and merges. With `prune` what the files no
+    /// longer say is deleted too, at most a quarter of the sheets unless
+    /// `prune_all`. A cross-reference prune keeps what the schema dump
+    /// owns: the tables and fields no program touches.
+    pub fn software(prune: bool, prune_all: bool, from_xref: bool) -> Self {
+        Self {
+            upsert: true,
+            prune,
+            merge_properties: true,
+            prune_max_fraction: if prune_all { 1.0 } else { 0.25 },
+            prune_keep: if from_xref {
+                &[
+                    "Database",
+                    "Table",
+                    "Field",
+                    "has_field",
+                    "in_database",
+                    "fires_on",
+                ]
+            } else {
+                &[]
+            },
+        }
+    }
+}
+
 impl Default for IngestOptions {
     fn default() -> Self {
         Self {

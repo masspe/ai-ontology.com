@@ -13,6 +13,7 @@ import Card from "../components/Card";
 // @ts-expect-error JSX module
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import RowMenu from "../components/RowMenu";
+import ThinBar from "../components/ThinBar";
 import { NavIcon } from "../layout/nav";
 import { useNavigate } from "react-router-dom";
 import {
@@ -119,15 +120,10 @@ function SyncLive({ job, m }: { job: Job; m: MappingSpec }) {
 /** A thin bar under the row: the share of rows read, or sliding when no
  * total is known (a first sync reads in pages and learns its size at the end). */
 function SyncBar({ job, m }: { job: Job; m: MappingSpec }) {
-  const total = job.total ?? lastRows(m);
-  // Never full before the job ends: a table that grew would otherwise sit at 100 %.
-  const pct = total ? Math.min(99, Math.round((job.progress / total) * 100)) : null;
   return (
     <tr className="sync-bar-row">
       <td colSpan={5}>
-        <div className={`sync-bar${pct === null ? " sync-bar-unknown" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined} aria-label={t("Synchronisation en cours")}>
-          <div className="sync-bar-fill" style={pct === null ? undefined : { width: `${pct}%` }} />
-        </div>
+        <ThinBar done={job.progress} total={job.total ?? lastRows(m)} label={t("Synchronisation en cours")} />
       </td>
     </tr>
   );
