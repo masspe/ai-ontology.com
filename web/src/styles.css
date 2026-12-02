@@ -1398,6 +1398,9 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 .health-warn { background: var(--warn); }
 .health-danger { background: var(--danger); }
 /* The one column is pinned to the pane's width: a wide table scrolls in its box instead of widening the page. */
+/* Five actions per row: they wrap when the pane is narrow, the table never outgrows its card. */
+.sources-detail .table .actions { white-space: normal; }
+.sources-detail .table .actions > button { margin: 2px 0 2px 4px; }
 .sources-detail { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .source-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .source-title { font-size: 16px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }

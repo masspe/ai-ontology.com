@@ -21,6 +21,8 @@ All notable changes to this project are listed here. The format follows
 - A mapping's preview widened the page with the table's columns, and
   showed 10 of the 50 rows read: the detail pane's column is pinned to
   its width, and all the rows scroll inside their box.
+- The mapping and query rows' five actions forced the table past its
+  card; they wrap when the pane is narrow.
 
 - A sync failed with `duplicate concept name` on two rows whose names
   differed only by case (`No de ligne` and `No de Ligne`): the sync told

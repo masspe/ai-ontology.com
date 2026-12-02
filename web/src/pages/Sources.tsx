@@ -803,7 +803,7 @@ export default function Sources() {
                             <td>
                               <SyncStatus m={m} />
                             </td>
-                            <td style={{ whiteSpace: "nowrap" }}>
+                            <td className="actions">
                               <button className="btn-ghost" onClick={() => run(async () => setPreview({ mapping: m.name, data: await previewMapping(selected.id, m.id) }))}>
                                 {t("Aperçu")}
                               </button>
@@ -893,7 +893,7 @@ export default function Sources() {
                             <td>
                               <code>{q.sql}</code>
                             </td>
-                            <td style={{ whiteSpace: "nowrap" }}>
+                            <td className="actions">
                               <button className="btn-ghost" onClick={() => setTrying({ source: selected.id, query: q, question: "" })}>
                                 {t("Essayer")}
                               </button>
