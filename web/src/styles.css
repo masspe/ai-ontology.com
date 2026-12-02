@@ -1399,9 +1399,9 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 .health-warn { background: var(--warn); }
 .health-danger { background: var(--danger); }
 /* The one column is pinned to the pane's width: a wide table scrolls in its box instead of widening the page. */
-/* Five actions per row: they wrap when the pane is narrow, the table never outgrows its card. */
-.sources-detail .table .actions { white-space: normal; }
-.sources-detail .table .actions > * { margin: 2px 0 2px 4px; }
+/* Three controls per row on one line; the sync column is the one that wraps. */
+.sources-detail .table .actions { width: 1%; }
+.sources-detail .table .actions > * { margin-left: 6px; vertical-align: middle; }
 .row-menu { position: relative; display: inline-block; }
 .row-menu .account-menu { top: calc(100% + 4px); min-width: 200px; }
 .row-menu-danger, .row-menu-danger:hover { color: var(--danger); }
