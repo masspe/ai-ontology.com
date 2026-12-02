@@ -1416,6 +1416,7 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 /* The sheet list keeps the height of its old seven-row page and scrolls. */
 .table-scroll { max-height: 400px; overflow: auto; }
 .table-scroll .table thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.preview-table .table th, .preview-table .table td { white-space: nowrap; }
 .pagination {
   display: flex; align-items: center; justify-content: space-between;
   padding: 12px 4px 4px;

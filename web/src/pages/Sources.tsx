@@ -975,24 +975,27 @@ export default function Sources() {
                   skipped: preview.data.skipped,
                 })}
               </p>
-              <table className="table">
-                <thead>
-                  <tr>
-                    {preview.data.columns.map((c) => (
-                      <th key={c.name}>{c.name}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.data.rows.slice(0, 10).map((r, i) => (
-                    <tr key={i}>
-                      {r.map((v, j) => (
-                        <td key={j}>{v === null ? "" : String(v)}</td>
+              {/* A wide table scrolls inside its box, not the page. */}
+              <div className="table-scroll preview-table">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      {preview.data.columns.map((c) => (
+                        <th key={c.name}>{c.name}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {preview.data.rows.slice(0, 10).map((r, i) => (
+                      <tr key={i}>
+                        {r.map((v, j) => (
+                          <td key={j}>{v === null ? "" : String(v)}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </Card>
           )}
         </section>

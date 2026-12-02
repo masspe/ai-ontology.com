@@ -8,6 +8,19 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- The toast API was a new object on every render, so an effect that
+  depended on it re-ran each time a toast was shown. With react-router 7
+  (navigation as a transition) that became an endless loop on the OAuth
+  callback page's error path. The API is memoised.
+
+### Changed
+
+- react-router-dom 7.18.7 and vitest 5.1.2 (advisories GHSA-wrjc-x8rr-h8h6
+  and others).
+
+- A mapping's preview widened the page with the table's columns; the
+  rows now scroll inside their box.
+
 - A sync failed with `duplicate concept name` on two rows whose names
   differed only by case (`No de ligne` and `No de Ligne`): the sync told
   shared names apart byte for byte while the graph compares them

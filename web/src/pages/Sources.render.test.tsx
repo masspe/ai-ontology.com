@@ -167,6 +167,8 @@ describe("Sources page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aperçu" }));
     expect(await screen.findByText("Aperçu : orders")).toBeInTheDocument();
     expect(screen.getByText(/1 fiche\(s\), 0 lien\(s\), 1 ligne\(s\) sans clé/)).toBeInTheDocument();
+    // The rows sit in a box that scrolls, so a wide table does not widen the page.
+    expect(screen.getAllByText("id").some((e) => e.closest(".table-scroll"))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
     await waitFor(() => expect(m.runMapping).toHaveBeenCalledWith(1, 1));
     expect(await screen.findByText(/Synchronisation lancée/)).toBeInTheDocument();
