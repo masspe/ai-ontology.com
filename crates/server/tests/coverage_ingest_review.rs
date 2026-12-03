@@ -641,9 +641,10 @@ async fn apply_actions_resolve_endpoints_and_report_refusals() {
     assert_eq!(graph.action_count(), 0);
 }
 
-/// `merge` with a non-empty description and no properties replaces the
-/// description and keeps the stored properties (the counterpart of the
-/// empty-description case in `hardening_upload_ingest`).
+/// `merge` with a non-empty description and no properties, onto the
+/// model's own sheet, replaces the description and keeps the stored
+/// properties (a sheet the model did not write keeps its description:
+/// `hardening_upload_ingest`).
 #[tokio::test]
 async fn apply_merge_with_a_description_replaces_it_and_keeps_properties() {
     let (app, graph, _store) = plain_app();
@@ -651,8 +652,10 @@ async fn apply_merge_with_a_description_replaces_it_and_keeps_properties() {
         &app,
         "POST",
         "/concepts",
-        Some(json!({ "id": 0, "concept_type": "Topic", "name": "Acme",
-                     "description": "old", "properties": { "keep": "x" } })),
+        Some(
+            json!({ "id": 0, "concept_type": "Topic", "name": "Acme", "description": "old",
+                     "properties": { "keep": "x", "origin": "model", "confidence": 0.3 } }),
+        ),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{v}");

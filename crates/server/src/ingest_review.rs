@@ -392,14 +392,12 @@ pub(crate) async fn apply(
         let prepared: Result<(bool, Concept), ontology_graph::GraphError> =
             match (action, existing_id) {
                 (DecisionAction::Merge, Some(id)) => {
-                    // A guess never rewrites a fact: on a sheet a reader
-                    // wrote, the model's text is dropped and its properties
+                    // A guess never rewrites a fact: on any sheet the model
+                    // did not write, its text is dropped and its properties
                     // only fill what is missing. A model's own sheet takes
-                    // the new guess, re-marked.
+                    // the new guess wholesale, re-marked.
                     let existing = s.graph.get_concept(id).ok();
-                    let fact = existing
-                        .as_ref()
-                        .is_some_and(|e| e.origin().is_some() && !e.is_guess());
+                    let fact = existing.as_ref().is_some_and(|e| !e.is_guess());
                     let patch = ontology_graph::ConceptPatch {
                         labels: None,
                         name: Some(c.name.clone()),
@@ -411,9 +409,13 @@ pub(crate) async fn apply(
                         properties: if c.properties.is_empty() {
                             None
                         } else {
-                            let mut m = existing.map(|e| e.properties).unwrap_or_default();
+                            let mut m = if fact {
+                                existing.map(|e| e.properties).unwrap_or_default()
+                            } else {
+                                Default::default()
+                            };
                             for (k, v) in &c.properties {
-                                if fact && m.contains_key(k) {
+                                if m.contains_key(k) {
                                     continue;
                                 }
                                 m.insert(

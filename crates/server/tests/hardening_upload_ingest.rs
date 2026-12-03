@@ -501,9 +501,10 @@ async fn apply_strict_stops_at_the_first_failure_and_reports_it() {
 }
 
 /// `merge` on an existing `(type, name)` patches it: properties are typed
-/// with `from_loose_text` and replace the map wholesale, an empty proposal
-/// description keeps the current one, and the write is one `UpdateConcept`
-/// record. `merge` on a name that does not exist behaves as `create_new`.
+/// with `from_loose_text` and fill what the sheet lacks — the sheet is not
+/// the model's, so a guess never overwrites it (plan K.3) — the proposal's
+/// description is dropped, and the write is one `UpdateConcept` record.
+/// `merge` on a name that does not exist behaves as `create_new`.
 #[tokio::test]
 async fn apply_merge_patches_an_existing_concept_with_typed_properties() {
     let (app, graph, store) = review_app(ScriptedLlm::new(ONE_CONCEPT));
@@ -549,9 +550,13 @@ async fn apply_merge_patches_an_existing_concept_with_typed_properties() {
     assert_eq!(props["amount"], json!(18000.0));
     assert_eq!(props["active"], json!(true));
     assert_eq!(props["code"], "007", "leading zero keeps it text");
+    assert_eq!(
+        props["keep"], "x",
+        "a guess fills blanks, never overwrites: {props}"
+    );
     assert!(
-        props.get("keep").is_none(),
-        "properties replaced wholesale: {props}"
+        props.get("origin").is_none(),
+        "the sheet stays unmarked: {props}"
     );
     let tail = &store.records()[records..];
     assert_eq!(tail.len(), 1);
@@ -576,6 +581,46 @@ async fn apply_merge_patches_an_existing_concept_with_typed_properties() {
     );
     assert_eq!(report["merged"], 0);
     assert!(graph.find_by_name("Topic", "Newco").is_some());
+}
+
+/// `merge` on the model's own sheet (`origin = model`) replaces its
+/// properties wholesale and re-marks it with the new confidence.
+#[tokio::test]
+async fn apply_merge_replaces_a_guessed_sheet_wholesale() {
+    let (app, graph, _store) = review_app(ScriptedLlm::new(ONE_CONCEPT));
+    let (st, v) = call(
+        &app,
+        "POST",
+        "/concepts",
+        Some(
+            json!({ "id": 0, "concept_type": "Topic", "name": "Acme", "description": "guessed",
+                     "properties": { "keep": "x", "origin": "model", "confidence": 0.2 } }),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let id = v["id"].as_u64().unwrap();
+    let concepts = json!([{
+        "client_ref": "c0", "concept_type": "Topic", "name": "Acme", "description": "better",
+        "properties": [["code", "007"]]
+    }]);
+    let decisions = json!([{ "client_ref": "c0", "action": "merge" }]);
+    let (st, report) = call(
+        &app,
+        "POST",
+        "/ingest/apply",
+        Some(apply_body(concepts, decisions, true)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{report}");
+    assert_eq!(report["merged"], 1);
+    let c = graph.get_concept(ConceptId(id)).unwrap();
+    assert_eq!(c.description, "better");
+    let props = serde_json::to_value(&c.properties).unwrap();
+    assert_eq!(props["code"], "007");
+    assert!(props.get("keep").is_none(), "replaced wholesale: {props}");
+    assert_eq!(props["origin"], "model");
+    assert!(props["confidence"].is_number(), "{props}");
 }
 
 /// Items without a decision follow `default_action`, which defaults to
