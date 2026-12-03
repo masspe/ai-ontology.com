@@ -12,13 +12,15 @@ import type { Ontology } from "../api";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
-  return { ...actual, listConcepts: vi.fn(), replaceOntology: vi.fn() };
+  return { ...actual, listConcepts: vi.fn(), replaceOntology: vi.fn(), listRules: vi.fn(), listActions: vi.fn() };
 });
 
 import * as api from "../api";
 
 const listConcepts = vi.mocked(api.listConcepts);
 const replaceOntology = vi.mocked(api.replaceOntology);
+const listRules = vi.mocked(api.listRules);
+const listActions = vi.mocked(api.listActions);
 
 const ontology: Ontology = {
   concept_types: {
@@ -50,7 +52,18 @@ beforeEach(() => {
     next_cursor: null,
   }));
   replaceOntology.mockImplementation(async (o) => o);
+  listRules.mockResolvedValue([]);
+  listActions.mockResolvedValue([]);
 });
+
+const withRulesAndActions: Ontology = {
+  ...ontology,
+  rule_types: {
+    controle: { name: "controle", applies_to: ["Note"], when: "x", then: "y", strict: true, description: "un contrôle" },
+    libre: { name: "libre" },
+  },
+  action_types: { relancer: { name: "relancer", subject: "Fournisseur", object: null, parameters: ["délai"], effect: "mail" } },
+};
 
 const mount = (o: Ontology | null = ontology) => renderPage(<ModelTypes ontology={o} onChanged={onChanged} />);
 const row = (name: string) =>
@@ -180,6 +193,57 @@ describe("ModelTypes", () => {
     expect(fournisseur.parentElement?.getAttribute("title")).toContain("visé par le(s) type(s) d'action : relancer");
   });
 
+  it("lists rule and action types, blocks deleting one still used, deletes a free one", async () => {
+    listRules.mockResolvedValue([{ id: 1, rule_type: "controle", name: "r", applies_to: [], strict: false }, { id: 2, rule_type: "controle", name: "s", applies_to: [], strict: false }]);
+    listActions.mockResolvedValue([{ id: 1, action_type: "relancer", name: "a", subject: 1 }]);
+    const { user } = renderPage(<ModelTypes ontology={withRulesAndActions} onChanged={onChanged} />);
+    await user.click(screen.getByRole("tab", { name: "Types de règle (2)" }));
+    await waitFor(() => expect(within(row("controle")).getByText("2")).toBeInTheDocument());
+    expect(row("controle")).toHaveTextContent("Note");
+    expect(row("controle")).toHaveTextContent("x → y");
+    expect(row("controle")).toHaveTextContent("✓");
+    const blocked = within(row("controle")).getByRole("button", { name: "Supprimer" });
+    expect(blocked).toBeDisabled();
+    expect(blocked.parentElement?.getAttribute("title")).toBe("Suppression impossible : 2 règle(s) de ce type : supprimez-les d'abord");
+    await user.click(within(row("libre")).getByRole("button", { name: "Supprimer" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Supprimer ce type de règle ?");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Supprimer" }));
+    await waitFor(() => expect(replaceOntology).toHaveBeenCalledWith({ ...withRulesAndActions, rule_types: { controle: withRulesAndActions.rule_types!.controle } }));
+
+    await user.click(screen.getByRole("tab", { name: "Types d'action (1)" }));
+    await waitFor(() => expect(within(row("relancer")).getByText("1")).toBeInTheDocument());
+    expect(row("relancer")).toHaveTextContent("Fournisseur");
+    expect(row("relancer")).toHaveTextContent("délai");
+    const act = within(row("relancer")).getByRole("button", { name: "Supprimer" });
+    expect(act).toBeDisabled();
+    expect(act.parentElement?.getAttribute("title")).toContain("1 action(s) de ce type");
+  });
+
+  it("adds a rule type and edits an action type", async () => {
+    const { user } = renderPage(<ModelTypes ontology={withRulesAndActions} onChanged={onChanged} />);
+    await user.click(screen.getByRole("tab", { name: /Types de règle/ }));
+    await user.click(screen.getByRole("button", { name: "Ajouter un type de règle" }));
+    expect(screen.getByText("Nouveau type de règle")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Nom"), "verif");
+    await user.type(screen.getByLabelText("Quand"), "a");
+    await user.type(screen.getByLabelText("Alors"), "b");
+    await user.type(screen.getByLabelText(/S'applique aux types/), "Note, Chantier");
+    await user.click(screen.getByLabelText("Stricte"));
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(replaceOntology).toHaveBeenCalled());
+    expect(replaceOntology.mock.calls[0][0].rule_types!.verif).toEqual({ name: "verif", description: "", when: "a", then: "b", applies_to: ["Note", "Chantier"], strict: true });
+
+    await user.click(screen.getByRole("tab", { name: /Types d'action/ }));
+    await user.click(within(row("relancer")).getByRole("button", { name: "Modifier" }));
+    expect(screen.getByText("Modifier le type d'action « relancer »")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Objet (type de fiche)"), "Chantier");
+    await user.clear(screen.getByLabelText(/Paramètres/));
+    await user.type(screen.getByLabelText("Effet"), "!");
+    await user.click(screen.getByRole("button", { name: "Enregistrer" }));
+    await waitFor(() => expect(replaceOntology).toHaveBeenCalledTimes(2));
+    expect(replaceOntology.mock.calls[1][0].action_types!.relancer).toEqual({ name: "relancer", description: "", subject: "Fournisseur", object: "Chantier", parameters: [], effect: "mail!" });
+  });
+
   it("deletes a concept type after confirmation, and not when cancelled", async () => {
     const { user } = await loaded();
     await user.click(within(row("Note")).getByRole("button", { name: "Supprimer" }));
@@ -262,7 +326,7 @@ describe("ModelTypes", () => {
     const { user } = mount({ concept_types: {}, relation_types: {} });
     expect(
       screen.getByText(
-        "Aucun type pour l'instant : installez un modèle prêt à l'emploi depuis l'accueil, ou générez-en un ci-dessous.",
+        "Aucun type pour l'instant : installez un modèle prêt à l'emploi depuis l'accueil, ou générez-en un depuis Importer › Modèle de données.",
       ),
     ).toBeInTheDocument();
     expect(listConcepts).not.toHaveBeenCalled();

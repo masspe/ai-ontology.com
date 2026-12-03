@@ -42,6 +42,8 @@ export const layout: Record<string, string> = {
   "Explorer": "Explore",
   "Fiches": "Sheets",
   "Toutes les fiches. Chacune s'ouvre sur sa page : liens, informations, documents d'origine, règles, correction sur place.": "All the sheets. Each opens on its own page: links, information, source documents, rules, in-place correction.",
+  "Types du modèle": "Model types",
+  "Les types de fiche, de lien, de règle et d'action : à voir, modifier, ajouter ou supprimer. Quand une suppression est impossible, la raison s'affiche au survol du bouton.": "The sheet, link, rule and action types: view, edit, add or delete them. When a deletion is impossible, the reason shows when hovering the button.",
   "Graphe": "Graph",
   "Les liens autour d'une fiche, à un ou deux pas, filtrés par type. Le bon endroit pour comprendre comment les choses se tiennent.": "The links around a sheet, one or two steps away, filtered by type. The right place to understand how things fit together.",
   "Questions": "Questions",

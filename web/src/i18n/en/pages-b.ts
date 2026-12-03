@@ -441,4 +441,6 @@ export const pagesB: Record<string, string> = {
   "rattachés": "attached",
   "sans fiche": "without a sheet",
   "Autres noms": "Other names",
+  "Types du modèle": "Model types",
+  "Les types de fiche, de lien, de règle et d'action : à voir, modifier, ajouter ou supprimer ici. Pour générer un modèle entier, passez par Importer › Modèle de données.": "The sheet, link, rule and action types: view, edit, add or delete them here. To generate a whole model, go through Import › Data model.",
 };

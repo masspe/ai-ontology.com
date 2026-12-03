@@ -155,6 +155,17 @@ export const NAV_GROUPS: NavGroup[] = [
         },
       },
       {
+        to: "/types",
+        get label() {
+          return t("Types du modèle");
+        },
+        icon: NavIcon.layers,
+        tour: "explorer",
+        get guide() {
+          return t("Les types de fiche, de lien, de règle et d'action : à voir, modifier, ajouter ou supprimer. Quand une suppression est impossible, la raison s'affiche au survol du bouton.");
+        },
+      },
+      {
         to: "/graph",
         get label() {
           return t("Graphe");

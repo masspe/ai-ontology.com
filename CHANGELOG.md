@@ -7,6 +7,7 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Explorer › Types du modèle: its own page for the sheet, link, rule and action types (rule and action types were not editable from the web before); the card leaves Importer › Modèle de données, which keeps the generator. The reason a type cannot be deleted shows on hover of the greyed button.
 - Importer › Code d'un logiciel: a « … » beside every path opens a picker that walks the server's import roots (`GET /imports/browse`, administrators, under `--import-root` only, listings capped at 2 000 entries).
 
 - A sheet's other names (`aliases`, a list property): the schema dump
