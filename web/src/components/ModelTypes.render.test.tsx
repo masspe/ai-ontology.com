@@ -150,13 +150,14 @@ describe("ModelTypes", () => {
     await loaded();
     const chantier = within(row("Chantier")).getByRole("button", { name: "Supprimer" });
     expect(chantier).toBeDisabled();
-    expect(chantier).toHaveAttribute(
+    // The reason hangs on the wrapping span so it shows on hover even in Firefox.
+    expect(chantier.parentElement).toHaveAttribute(
       "title",
       "Suppression impossible : 3 fiche(s) de ce type : supprimez-les ou changez leur type d'abord · utilisé par le(s) type(s) de lien : maitre_d_ouvrage",
     );
     const entreprise = within(row("Entreprise")).getByRole("button", { name: "Supprimer" });
     expect(entreprise).toBeDisabled();
-    expect(entreprise.getAttribute("title")).toContain("parent de : Fournisseur");
+    expect(entreprise.parentElement?.getAttribute("title")).toContain("parent de : Fournisseur");
     expect(within(row("Fournisseur")).getByRole("button", { name: "Supprimer" })).toBeEnabled();
   });
 
@@ -174,9 +175,9 @@ describe("ModelTypes", () => {
     await waitFor(() => expect(screen.queryByText("…")).toBeNull());
     const note = within(row("Note")).getByRole("button", { name: "Supprimer" });
     expect(note).toBeDisabled();
-    expect(note.getAttribute("title")).toContain("visé par le(s) type(s) de règle : controle");
+    expect(note.parentElement?.getAttribute("title")).toContain("visé par le(s) type(s) de règle : controle");
     const fournisseur = within(row("Fournisseur")).getByRole("button", { name: "Supprimer" });
-    expect(fournisseur.getAttribute("title")).toContain("visé par le(s) type(s) d'action : relancer");
+    expect(fournisseur.parentElement?.getAttribute("title")).toContain("visé par le(s) type(s) d'action : relancer");
   });
 
   it("deletes a concept type after confirmation, and not when cancelled", async () => {

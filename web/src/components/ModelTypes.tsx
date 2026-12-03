@@ -248,14 +248,12 @@ export default function ModelTypes({ ontology, onChanged }: Props) {
   const actions = (kind: Kind, name: string, blocked: string[] = []) => (
     <td style={{ whiteSpace: "nowrap" }}>
       <button className="btn-ghost" onClick={() => openForm(kind, name)} disabled={busy}>{t("Modifier")}</button>{" "}
-      <button
-        className="btn-ghost"
-        onClick={() => remove(kind, name)}
-        disabled={busy || blocked.length > 0}
-        title={blocked.length ? t("Suppression impossible : {list}", { list: blocked.join(" · ") }) : undefined}
-      >
-        {t("Supprimer")}
-      </button>
+      {/* The title sits on a span: a disabled button gets no hover in Firefox. */}
+      <span title={blocked.length ? t("Suppression impossible : {list}", { list: blocked.join(" · ") }) : undefined}>
+        <button className="btn-ghost" onClick={() => remove(kind, name)} disabled={busy || blocked.length > 0}>
+          {t("Supprimer")}
+        </button>
+      </span>
     </td>
   );
 

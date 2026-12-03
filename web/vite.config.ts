@@ -43,6 +43,12 @@ const API_PATHS = [
   "/audit",
   "/readyz",
   "/backup",
+  "/reset",
+  "/imports",
+  "/feedbacks",
+  "/logs",
+  "/docs",
+  "/openapi",
 ];
 
 // A page load of an app route that is also an API path (`/sources`,
