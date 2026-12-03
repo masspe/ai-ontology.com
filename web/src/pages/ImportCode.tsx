@@ -33,7 +33,7 @@ export default function ImportCode() {
   const [df, setDf] = useState([{ path: "", db: "" }]);
   const [abl, setAbl] = useState("");
   const [docsDir, setDocsDir] = useState("");
-  const [docsType, setDocsType] = useState("");
+  const [docsType, setDocsType] = useState("Screen");
   const [docsKey, setDocsKey] = useState("");
   const [job, setJob] = useState<Job | null>(null);
 

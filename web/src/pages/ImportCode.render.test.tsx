@@ -57,7 +57,6 @@ describe("ImportCode page", () => {
     expect(screen.getAllByLabelText("Fichier .df")).toHaveLength(1);
     fireEvent.change(screen.getByLabelText("Dossier des sources (ABL)"), { target: { value: "/corpus/src" } });
     fireEvent.change(screen.getByLabelText("Dossier de l'aide"), { target: { value: "/corpus/help" } });
-    fireEvent.change(screen.getByLabelText("Type de fiche des documents"), { target: { value: "Screen" } });
     expect(go).toBeEnabled();
     m.listJobs.mockResolvedValue({ jobs: [{ ...done, status: "running", progress: 1, log: ["reading the cross-references in /corpus/xref"], result: undefined }] });
     fireEvent.click(go);
