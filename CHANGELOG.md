@@ -7,6 +7,7 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- Importer › Code d'un logiciel: a « … » beside every path opens a picker that walks the server's import roots (`GET /imports/browse`, administrators, under `--import-root` only, listings capped at 2 000 entries).
 
 - A sheet's other names (`aliases`, a list property): the schema dump
   fills a table's label and a field's label and column label, the

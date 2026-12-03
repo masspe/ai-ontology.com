@@ -890,6 +890,16 @@ export interface CodeImportSpec {
 /** The folders the server may import from, and the import running if one is. */
 export const codeImportInfo = () => http<{ roots: string[]; running: number | null }>("/imports/code");
 export const startCodeImport = (spec: CodeImportSpec) => http<{ job: number }>("/imports/code", jsonInit("POST", spec));
+/** One folder of the import roots as the path picker shows it. */
+export interface Browse {
+  path: string;
+  /** The folder above; "" back at a root; null when listing the roots. */
+  parent: string | null;
+  entries: { name: string; path: string; dir: boolean }[];
+  truncated: boolean;
+}
+/** The folders and files at `path` under the import roots; "" lists the roots. */
+export const browseImport = (path: string) => http<Browse>(`/imports/browse?path=${encodeURIComponent(path)}`);
 
 // ---- Data sources ---------------------------------------------------------
 

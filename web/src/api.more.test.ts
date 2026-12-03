@@ -142,6 +142,7 @@ const CASES: Case[] = [
     reply: { deleted: 2, relations: 4, missing: [3] },
   },
   { name: "resetAll", run: (a) => a.resetAll(), url: "/reset", method: "POST", noContent: true },
+  { name: "browseImport", run: (a) => a.browseImport("/c d"), url: "/imports/browse?path=%2Fc%20d", method: "GET", reply: { path: "/c d", parent: "", entries: [], truncated: false } },
   // ---- rules
   { name: "listRules", run: (a) => a.listRules(), url: "/rules", method: "GET", reply: [] },
   { name: "getRule", run: (a) => a.getRule(3), url: "/rules/3", method: "GET", reply: { id: 3 } },

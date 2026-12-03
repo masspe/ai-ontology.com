@@ -1410,6 +1410,10 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 .sync-bar-fill { height: 100%; background: var(--accent); transition: width 0.6s ease; }
 .sync-bar-unknown .sync-bar-fill { width: 30%; animation: sync-slide 1.4s ease-in-out infinite; }
 .log-tail { font-size: 12px; max-height: 120px; overflow: auto; white-space: pre-wrap; margin: 8px 0; }
+.path-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 160px; border: 1px solid var(--border); border-radius: 8px; }
+.path-entry { width: 100%; text-align: left; border: none; background: none; color: var(--text); padding: 6px 10px; font: inherit; cursor: pointer; }
+.path-entry:hover:not(:disabled) { background: var(--panel-2); }
+.path-entry:disabled { color: var(--muted); cursor: default; }
 @keyframes sync-slide { from { transform: translateX(-100%); } to { transform: translateX(333%); } }
 @media (prefers-reduced-motion: reduce) { .sync-bar-unknown .sync-bar-fill { animation: none; width: 100%; opacity: 0.5; } }
 .sources-detail .table .actions > * { margin-left: 6px; vertical-align: middle; }

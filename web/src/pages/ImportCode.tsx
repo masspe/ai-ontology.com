@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import Card from "../components/Card";
+import PathField from "../components/PathField";
 import ThinBar from "../components/ThinBar";
 import { t } from "../lib/i18n";
 import { codeImportInfo, listJobs, startCodeImport, type CodeImportSpec, type Job } from "../api";
@@ -101,7 +102,7 @@ export default function ImportCode() {
         <div className="grid grid-2" style={{ gap: 12 }}>
           <label className="field">
             <span>{t("Dossier des références croisées (XREF)")}</span>
-            <input value={xref} onChange={(e) => setXref(e.target.value)} placeholder="/corpus/xref" />
+            <PathField value={xref} onChange={setXref} placeholder="/corpus/xref" />
           </label>
           <label className="field">
             <span>{t("Racines des sources (PROPATH), séparées par des virgules")}</span>
@@ -111,7 +112,7 @@ export default function ImportCode() {
             <span>{t("Schémas des bases (.df), un par base")}</span>
             {df.map((d, i) => (
               <div key={i} style={{ display: "flex", gap: 8, marginTop: 6 }}>
-                <input style={{ flex: 2 }} aria-label={t("Fichier .df")} value={d.path} onChange={(e) => setDump(i, { path: e.target.value })} placeholder="/corpus/appdb.df" />
+                <PathField style={{ flex: 2 }} files aria-label={t("Fichier .df")} value={d.path} onChange={(path) => setDump(i, { path })} placeholder="/corpus/appdb.df" />
                 <input style={{ flex: 1 }} aria-label={t("Base")} value={d.db} onChange={(e) => setDump(i, { db: e.target.value })} placeholder="appdb" />
                 {df.length > 1 && (
                   <button type="button" className="icon-btn icon-btn-danger" aria-label={t("Retirer")} onClick={() => setDf((x) => x.filter((_, j) => j !== i))}>✕</button>
@@ -124,11 +125,11 @@ export default function ImportCode() {
           </div>
           <label className="field">
             <span>{t("Dossier des sources (ABL)")}</span>
-            <input value={abl} onChange={(e) => setAbl(e.target.value)} placeholder="/corpus/src" />
+            <PathField value={abl} onChange={setAbl} placeholder="/corpus/src" />
           </label>
           <label className="field">
             <span>{t("Dossier de l'aide")}</span>
-            <input value={docsDir} onChange={(e) => setDocsDir(e.target.value)} placeholder="/corpus/help" />
+            <PathField value={docsDir} onChange={setDocsDir} placeholder="/corpus/help" />
           </label>
           <label className="field">
             <span>{t("Type de fiche des documents")}</span>

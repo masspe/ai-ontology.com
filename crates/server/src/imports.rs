@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 use ontology_io::{
@@ -159,6 +159,93 @@ fn check(roots: &[PathBuf], spec: CodeImport) -> Result<Vec<Step>, ApiError> {
     Ok(steps)
 }
 
+/// Entries a folder listing stops at: a picker is for navigating, not for
+/// reading a corpus.
+const BROWSE_CAP: usize = 2_000;
+
+/// The path as the user sees it: without the `\\?\` verbatim prefix that
+/// canonicalizing adds on Windows.
+fn shown(p: &Path) -> String {
+    let s = p.display().to_string();
+    s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Browse {
+    #[serde(default)]
+    pub path: String,
+}
+
+/// The folders and files directly under `dir`, folders first then by name;
+/// at most `BROWSE_CAP`, and whether some were left out.
+fn list_dir(dir: &Path) -> std::io::Result<(Vec<Value>, bool)> {
+    let mut all: Vec<(bool, String, PathBuf)> = std::fs::read_dir(dir)?
+        .filter_map(Result::ok)
+        .map(|e| {
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            (
+                !is_dir,
+                e.file_name().to_string_lossy().into_owned(),
+                e.path(),
+            )
+        })
+        .collect();
+    all.sort_by_key(|(file, name, _)| (*file, name.to_lowercase()));
+    let truncated = all.len() > BROWSE_CAP;
+    all.truncate(BROWSE_CAP);
+    let entries = all
+        .into_iter()
+        .map(|(file, name, path)| json!({ "name": name, "path": shown(&path), "dir": !file }))
+        .collect();
+    Ok((entries, truncated))
+}
+
+/// `GET /imports/browse?path=` — what the path picker shows: the import
+/// roots when `path` is empty, else the folder's entries and its parent
+/// (`""` back at a root). Under the roots only, like the import itself.
+async fn browse(
+    State(s): State<AppState>,
+    ctx: Option<Extension<AuthContext>>,
+    Query(q): Query<Browse>,
+) -> Result<Json<Value>, ApiError> {
+    admin_only(&ctx)?;
+    if q.path.is_empty() {
+        let entries: Vec<Value> = s
+            .import_roots
+            .iter()
+            .map(|r| json!({ "name": shown(r), "path": shown(r), "dir": true }))
+            .collect();
+        return Ok(Json(
+            json!({ "path": "", "parent": null, "entries": entries, "truncated": false }),
+        ));
+    }
+    let dir = under_roots(&s.import_roots, Path::new(&q.path))?;
+    if !dir.is_dir() {
+        return Err(ApiError::BadRequest(format!("{} is not a folder", q.path)));
+    }
+    let at_root = s
+        .import_roots
+        .iter()
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .any(|r| r == dir);
+    let parent = if at_root {
+        String::new()
+    } else {
+        dir.parent().map(shown).unwrap_or_default()
+    };
+    let here = dir.clone();
+    let (entries, truncated) = tokio::task::spawn_blocking(move || list_dir(&here))
+        .await
+        .map_err(|e| ApiError::Store(e.to_string()))?
+        .map_err(|e| ApiError::BadRequest(format!("{}: {e}", q.path)))?;
+    Ok(Json(json!({
+        "path": shown(&dir),
+        "parent": parent,
+        "entries": entries,
+        "truncated": truncated,
+    })))
+}
+
 /// The roots the server reads from, and the import running if one is.
 async fn info(
     State(s): State<AppState>,
@@ -285,5 +372,6 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
 pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/imports/code", get(info).post(start))
+        .route("/imports/browse", get(browse))
         .with_state(state)
 }

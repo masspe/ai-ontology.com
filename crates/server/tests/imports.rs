@@ -242,6 +242,103 @@ async fn the_code_is_imported_in_order_from_the_server_disk() {
     assert_eq!(again["result"]["steps"][0]["concepts"], 0, "{again}");
 }
 
+/// A query value: everything but unreserved characters percent-encoded.
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_picker_browses_the_roots_and_nothing_outside() {
+    let w = world("browse", vec![std::env::temp_dir()]).await;
+    // No path: the roots.
+    let (st, v) = call(&w.app, "GET", "/imports/browse", Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["parent"].is_null());
+    assert_eq!(v["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(v["entries"][0]["dir"], true);
+    let root_shown = v["entries"][0]["path"].as_str().unwrap().to_string();
+    assert!(!root_shown.starts_with(r"\\?\"), "{root_shown}");
+
+    // A root: its parent is "" (back to the roots); folders first, by name.
+    let uri = format!("/imports/browse?path={}", enc(&root_shown));
+    let (st, v) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["parent"], "");
+    assert_eq!(v["truncated"], false);
+
+    // The corpus: three folders then the dump; each entry carries its path.
+    let uri = format!("/imports/browse?path={}", enc(&w.root.to_string_lossy()));
+    let (st, v) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let names: Vec<&str> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["abl", "docs", "xref", "appdb.df"]);
+    assert_eq!(v["entries"][3]["dir"], false);
+    assert!(v["entries"][3]["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("appdb.df"));
+    assert_ne!(v["parent"], "");
+
+    // Outside the roots, a file, a missing folder: refused.
+    for (path, needle) in [
+        (
+            std::env::temp_dir()
+                .join("..")
+                .to_string_lossy()
+                .into_owned(),
+            "outside",
+        ),
+        (
+            w.root.join("appdb.df").to_string_lossy().into_owned(),
+            "not a folder",
+        ),
+        (w.root.join("nope").to_string_lossy().into_owned(), "nope"),
+    ] {
+        let uri = format!("/imports/browse?path={}", enc(&path));
+        let (st, v) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+        assert!(error_text(&v).contains(needle), "{v}");
+    }
+
+    // Listings stop at the cap.
+    let big = w.root.join("big");
+    std::fs::create_dir_all(&big).unwrap();
+    for i in 0..2_001 {
+        std::fs::write(big.join(format!("f{i:04}.txt")), b"").unwrap();
+    }
+    let uri = format!("/imports/browse?path={}", enc(&big.to_string_lossy()));
+    let (st, v) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["entries"].as_array().unwrap().len(), 2_000);
+    assert_eq!(v["truncated"], true);
+
+    // Without a root, and for a non-administrator: refused.
+    let w0 = world("browse-none", Vec::new()).await;
+    let (st, v) = call(
+        &w0.app,
+        "GET",
+        "/imports/browse?path=x",
+        Some(&w0.admin),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    let (st, _) = call(&w.app, "GET", "/imports/browse", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn only_administrators_and_one_at_a_time() {
     let w = world("auth", vec![std::env::temp_dir()]).await;
