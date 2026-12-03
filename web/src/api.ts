@@ -408,6 +408,8 @@ export interface Settings {
     lexical_weight: number;
     expansion_depth: number;
   };
+  /** The AI layer's switch: off, answers rest on the imported facts only. */
+  ai: { use_inferences: boolean };
   ui: {
     theme: string;
     graph_layout: string;
@@ -450,6 +452,7 @@ export interface SigninProviderPatch {
 
 export interface SettingsPatch {
   retrieval?: Partial<Settings["retrieval"]>;
+  ai?: Partial<Settings["ai"]>;
   ui?: Partial<Settings["ui"]>;
   llm?: LlmSettingsPatch;
   ocr?: OcrSettingsPatch;

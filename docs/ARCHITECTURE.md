@@ -259,6 +259,21 @@ exponential backoff (default 3 retries; configurable via
 `with_max_retries`). When the server sends a `retry-after`
 header it's honored verbatim.
 
+## The two layers: facts and the model's guesses
+
+A sheet or link carries the reserved property `origin` (`code`, `schema`,
+`source`, `document`, `sync`, `person`, `model`) and, for a guess,
+`confidence`. `IngestOptions::with_origin` stamps every record a reader
+writes; an incoming fact replaces a guess (and drops its confidence) but
+never the other way round, and a guess never fills a key a fact already
+has (`ingest_review` merges). The graph exempts both properties from
+closed-type validation (`RESERVED_PROPERTIES`). `Settings.ai.use_inferences`
+(default `true`, `PATCH /settings`) sets `RetrievalRequest::exclude_inferences`
+on every ask: when set, `RagPipeline::ground` removes guessed concepts and
+relations — and the relations that only reached a dropped concept — from
+the seeds, the subgraph and the scored list before the prompt is built, so
+the model never sees a deduction while the switch is off.
+
 ## Software model import
 
 The logic — what becomes a sheet or a link, where each piece comes from,

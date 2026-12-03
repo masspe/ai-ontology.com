@@ -7,6 +7,7 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- The two layers (plan K.3): every sheet and link records its `origin` (`code`, `schema`, `source`, `document`, `sync`, `person`, `model`); what the model proposes is stored as a guess with a `confidence`, never merged into a fact, and a fact arriving later replaces the guess. The sheet page shows the layer and marks guessed links, the answer says what it rests on (« D'après : le code · une déduction de l'IA (confiance 0.4) »), and Réglages › « Utiliser les déductions de l'IA » (default on; `PATCH /settings {"ai":{"use_inferences":false}}`) keeps every guess out of retrieval when off.
 - Explorer › Types du modèle: its own page for the sheet, link, rule and action types (rule and action types were not editable from the web before); the card leaves Importer › Modèle de données, which keeps the generator. The reason a type cannot be deleted shows on hover of the greyed button.
 - Importer › Code d'un logiciel: a « … » beside every path opens a picker that walks the server's import roots (`GET /imports/browse`, administrators, under `--import-root` only, listings capped at 2 000 entries).
 

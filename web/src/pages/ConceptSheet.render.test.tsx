@@ -33,7 +33,7 @@ const acme = {
   concept_type: "Entreprise",
   name: "Acme SA",
   description: "Sous-traitant électricité",
-  properties: { ville: "Genève", montant: 1200.5, tags: ["a", "b"], source_file: "contrat.pdf", lang: "fr", aliases: ["Ada L.", "la comtesse"] },
+  properties: { ville: "Genève", montant: 1200.5, tags: ["a", "b"], source_file: "contrat.pdf", lang: "fr", aliases: ["Ada L.", "la comtesse"], origin: "schema" },
 };
 
 beforeEach(() => {
@@ -42,7 +42,7 @@ beforeEach(() => {
     subgraph: {
       concepts: [acme, { id: 1, concept_type: "Chantier", name: "Rue du Lac" }, { id: 2, concept_type: "Personne", name: "Ada" }],
       relations: [
-        { id: 10, relation_type: "sous_traitant", source: 1, target: 7 },
+        { id: 10, relation_type: "sous_traitant", source: 1, target: 7, properties: { origin: "model", confidence: 0.4 } },
         { id: 11, relation_type: "emploie", source: 7, target: 2 },
         { id: 12, relation_type: "autre", source: 1, target: 2 },
         { id: 13, relation_type: "emploie", source: 7, target: 99 },
@@ -88,6 +88,10 @@ describe("ConceptSheet", () => {
     expect(screen.getByText("1200.5")).toBeInTheDocument();
     expect(screen.getByText("a, b")).toBeInTheDocument();
     expect(screen.queryByText("source_file")).toBeNull();
+    // The layer (plan K.3): the sheet's, and a link the model guessed.
+    expect(screen.getByText("D'après le schéma des bases")).toBeInTheDocument();
+    expect(screen.queryByText("origin")).toBeNull();
+    expect(screen.getByText(/déduction de l'IA \(confiance 0\.4\)/)).toBeInTheDocument();
     // The other names are chips under the description, not a row of the table.
     expect(screen.getByLabelText("Autres noms")).toHaveTextContent("Ada L.la comtesse");
     expect(screen.queryByText("aliases")).toBeNull();

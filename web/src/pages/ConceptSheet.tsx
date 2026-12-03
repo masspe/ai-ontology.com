@@ -6,6 +6,7 @@
 // rules and actions that concern it, and the corrections, made in place.
 
 import { t } from "../lib/i18n";
+import { isGuess, originLabel } from "../lib/origin";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import Card from "../components/Card";
@@ -126,7 +127,10 @@ export default function ConceptSheet() {
   }
   if (!concept) return <p className="muted">{t("Chargement…")}</p>;
 
-  const props = Object.entries(concept.properties ?? {}).filter(([k]) => k !== "source_file" && k !== "lang" && k !== "aliases");
+  const props = Object.entries(concept.properties ?? {}).filter(([k]) => !["source_file", "lang", "aliases", "origin", "confidence"].includes(k));
+  // The layer the sheet belongs to (plan K.3); a link from the model is marked in its list.
+  const layer = originLabel(concept.properties);
+  const guessMark = (r: Relation) => (isGuess(r.properties) ? <span className="muted"> · {originLabel(r.properties)}</span> : null);
   // The other names of the sheet (a table's label, a screen's title): chips under the description.
   const aliases = Array.isArray(concept.properties?.aliases) ? concept.properties.aliases.map(String).filter(Boolean) : [];
   const sourceFile = text(concept.properties?.source_file);
@@ -198,6 +202,7 @@ export default function ConceptSheet() {
                   ))}
                 </p>
               )}
+              {layer && <p className="muted sheet-origin">{t("D'après {layer}", { layer })}</p>}
               {(concept.labels ?? []).length > 0 && (
                 <p className="sheet-labels" aria-label={t("Labels d'accès")}>
                   {(concept.labels ?? []).map((l) => (
@@ -239,7 +244,7 @@ export default function ConceptSheet() {
                   </h3>
                   <ul className="sheet-list">
                     {rs.map(([r, other]) => (
-                      <li key={r.id}>{link(other)}</li>
+                      <li key={r.id}>{link(other)}{guessMark(r)}</li>
                     ))}
                   </ul>
                 </div>
@@ -251,7 +256,7 @@ export default function ConceptSheet() {
                   </h3>
                   <ul className="sheet-list">
                     {rs.map(([r, other]) => (
-                      <li key={r.id}>{link(other)}</li>
+                      <li key={r.id}>{link(other)}{guessMark(r)}</li>
                     ))}
                   </ul>
                 </div>

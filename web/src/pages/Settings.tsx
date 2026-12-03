@@ -233,6 +233,18 @@ function GeneralSettings({
                   onChange={(e) => apply({ retrieval: { expansion_depth: Number(e.target.value) } })}
                 />
               </div>
+              <div className="setting-row">
+                <div className="meta">
+                  <strong>{t("Utiliser les déductions de l'IA")}</strong>
+                  {t("Désactivé : les réponses s'appuient sur les faits importés seulement, jamais sur une déduction du modèle.")}
+                </div>
+                <input
+                  type="checkbox"
+                  aria-label={t("Utiliser les déductions de l'IA")}
+                  checked={s.ai?.use_inferences ?? true}
+                  onChange={(e) => apply({ ai: { use_inferences: e.target.checked } })}
+                />
+              </div>
             </>
           )}
         </Card>

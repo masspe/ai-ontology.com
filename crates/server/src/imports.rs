@@ -82,6 +82,16 @@ impl Step {
             Step::Docs { .. } => "docs",
         }
     }
+
+    /// The layer the step's records belong to (their `origin`).
+    fn origin(&self) -> &'static str {
+        match self {
+            Step::Xref { .. } => "code",
+            Step::Df { .. } => "schema",
+            Step::Abl { .. } => "source",
+            Step::Docs { .. } => "document",
+        }
+    }
 }
 
 /// `p`, canonical, when it exists under one of `roots`.
@@ -283,13 +293,14 @@ async fn ingest<S: Source + ?Sized>(
     st: &AppState,
     src: &mut S,
     from_xref: bool,
+    origin: &'static str,
 ) -> Result<Value, String> {
     let _w = st.writer.lock().await;
     let stats = ingest_records_with(
         src,
         &st.graph,
         Some(st.store.as_ref()),
-        IngestOptions::software(false, false, from_xref),
+        IngestOptions::software(false, false, from_xref).with_origin(origin),
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -310,6 +321,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
         }
         job.progress(i as u64, Some(total));
         let name = step.name();
+        let origin = step.origin();
         let graph = st.graph.clone();
         let mut report = match step {
             Step::Xref { dir, roots } => {
@@ -319,7 +331,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
                 })
                 .await
                 .map_err(|e| e.to_string())??;
-                let mut r = ingest(&st, &mut src, true).await?;
+                let mut r = ingest(&st, &mut src, true, origin).await?;
                 r["bytes"] = json!(parsed.bytes);
                 r["refused"] = json!(parsed.errors.len());
                 r
@@ -331,7 +343,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
                 })
                 .await
                 .map_err(|e| e.to_string())??;
-                let mut r = ingest(&st, &mut src, false).await?;
+                let mut r = ingest(&st, &mut src, false, origin).await?;
                 r["tables"] = json!(tables);
                 r
             }
@@ -342,7 +354,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
                 })
                 .await
                 .map_err(|e| e.to_string())??;
-                let mut r = ingest(&st, &mut src, false).await?;
+                let mut r = ingest(&st, &mut src, false, origin).await?;
                 r["files"] = json!(scanned.file_count);
                 r["unreadable"] = json!(scanned.errors.len());
                 r
@@ -351,7 +363,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
                 job.log(format!("reading the documents in {}", dir.display()));
                 let (mut src, rep) =
                     DocSource::from_graph(&dir, &opts, &graph).map_err(|e| e.to_string())?;
-                let mut r = ingest(&st, &mut src, false).await?;
+                let mut r = ingest(&st, &mut src, false, origin).await?;
                 r["files"] = json!(rep.files);
                 r["attached"] = json!(rep.attached);
                 r["unmatched"] = json!(rep.unmatched);

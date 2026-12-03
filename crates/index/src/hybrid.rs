@@ -58,6 +58,10 @@ pub struct RetrievalRequest {
     /// Set by the server, never by a client.
     #[serde(skip)]
     pub extra_context: Option<String>,
+    /// Facts only: a model's guesses (`origin=model`) leave the seeds and
+    /// the subgraph before the prompt. The server sets it from its switch.
+    #[serde(skip)]
+    pub exclude_inferences: bool,
 }
 
 fn default_top_k() -> usize {
@@ -132,6 +136,7 @@ impl Default for RetrievalRequest {
             visible: None,
             on_premises_domains: None,
             extra_context: None,
+            exclude_inferences: false,
         }
     }
 }

@@ -366,6 +366,10 @@ impl<'a> PromptBuilder<'a> {
          - Cite at least one id when answering; cite zero ids only when \
            replying `I don't know …`.\n\
          - Prefer facts at lower depth ([0], [1]) over deeper ones.\n\
+         - A sheet or link with `origin=model` is an AI deduction, with its \
+           `confidence`; the others are facts read from code, schemas, \
+           sources, documents or data. When the answer rests on a deduction, \
+           say so and give its confidence.\n\
          - Do not restate the ontology schema; use it only to disambiguate."
     }
 

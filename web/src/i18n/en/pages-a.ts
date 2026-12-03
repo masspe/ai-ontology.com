@@ -20,6 +20,8 @@ export const pagesA: Record<string, string> = {
   "Poids lexical": "Lexical weight",
   "0 = vectoriel seul, 1 = BM25 seul.": "0 = vector only, 1 = BM25 only.",
   "Profondeur d'expansion": "Expansion depth",
+  "Utiliser les déductions de l'IA": "Use the AI's deductions",
+  "Désactivé : les réponses s'appuient sur les faits importés seulement, jamais sur une déduction du modèle.": "Off: answers rest on the imported facts only, never on a deduction of the model.",
   "Sauts ajoutés à chaque concept de départ lors du parcours.": "Hops added to each starting concept during traversal.",
   "Préférences d'affichage": "Display preferences",
   "Thème": "Theme",

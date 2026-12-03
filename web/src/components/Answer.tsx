@@ -10,6 +10,7 @@ import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Concept } from "../api";
 import { t } from "../lib/i18n";
+import { basisLine } from "../lib/origin";
 
 const MAX_SHEETS = 12;
 const CITED_LINE = /(^|\n)\s*Cited\s*:/i;
@@ -65,6 +66,8 @@ export default function Answer({ text, concepts = [], cited, cursor }: Props) {
 
   const rest = concepts.filter((c) => !citedSet.has(c.id)).slice(0, Math.max(0, MAX_SHEETS - citedIds.length));
   const sheets = [...citedIds.map((id) => byId.get(id)!), ...rest];
+  // The layers the answer rests on, from the cited sheets (plan K.3).
+  const basis = basisLine(citedIds.map((id) => byId.get(id)!));
 
   return (
     <>
@@ -81,6 +84,7 @@ export default function Answer({ text, concepts = [], cited, cursor }: Props) {
           ))}
         </div>
       )}
+      {basis && <p className="muted answer-basis">{basis}</p>}
     </>
   );
 }

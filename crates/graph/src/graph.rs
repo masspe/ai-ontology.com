@@ -20,7 +20,7 @@ use crate::error::{GraphError, GraphResult};
 use crate::id::{ActionId, ConceptId, IdAllocator, RelationId, RuleId};
 use crate::model::{
     Action, ActionPatch, Concept, ConceptPatch, PropertyValue, Relation, RelationPatch, Rule,
-    RulePatch,
+    RulePatch, RESERVED_PROPERTIES,
 };
 use crate::schema::Ontology;
 use crate::traversal::Visibility;
@@ -771,7 +771,7 @@ impl OntologyGraph {
         let ct = onto.concept_type(&concept.concept_type)?;
         if let Some(allowed) = &ct.properties {
             for k in concept.properties.keys() {
-                if !allowed.iter().any(|a| a == k) {
+                if !RESERVED_PROPERTIES.contains(&k.as_str()) && !allowed.iter().any(|a| a == k) {
                     return Err(GraphError::InvalidProperty {
                         property: k.clone(),
                         concept_type: ct.name.clone(),

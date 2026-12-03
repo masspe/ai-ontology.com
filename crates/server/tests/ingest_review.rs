@@ -208,6 +208,9 @@ async fn analyze_then_apply_round_trip() {
     assert_eq!(acme["properties"]["amount_eur"], json!(18000.0), "{acme}");
     assert_eq!(acme["properties"]["currency"], "EUR");
     assert_eq!(acme["properties"]["issue_date"], "2025-03-31");
+    // The model wrote it: a guess, with its confidence (plan K.3).
+    assert_eq!(acme["properties"]["origin"], "model", "{acme}");
+    assert!(acme["properties"]["confidence"].is_number(), "{acme}");
 
     // 3. The concept now exists in the graph → next analyze flags it.
     let (ct, body) = multipart_body("contract2.txt", b"Acme again.");

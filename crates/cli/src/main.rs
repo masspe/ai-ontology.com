@@ -757,7 +757,13 @@ async fn real_main() -> Result<()> {
                         parsed.errors.len()
                     );
                 }
-                ingest_records_with(&mut src, &graph, Some(store.as_ref()), erp_opts).await?
+                ingest_records_with(
+                    &mut src,
+                    &graph,
+                    Some(store.as_ref()),
+                    erp_opts.with_origin("code"),
+                )
+                .await?
             } else if df {
                 let db = df_db.expect("clap: --df requires --df-db");
                 let graph_for_df = graph.clone();
@@ -767,7 +773,13 @@ async fn real_main() -> Result<()> {
                 })
                 .await??;
                 eprintln!("schema dump: {tables} tables");
-                ingest_records_with(&mut src, &graph, Some(store.as_ref()), erp_opts).await?
+                ingest_records_with(
+                    &mut src,
+                    &graph,
+                    Some(store.as_ref()),
+                    erp_opts.with_origin("schema"),
+                )
+                .await?
             } else if abl {
                 let started = std::time::Instant::now();
                 let graph_for_scan = graph.clone();
@@ -790,7 +802,13 @@ async fn real_main() -> Result<()> {
                         scanned.errors.len()
                     );
                 }
-                ingest_records_with(&mut src, &graph, Some(store.as_ref()), erp_opts).await?
+                ingest_records_with(
+                    &mut src,
+                    &graph,
+                    Some(store.as_ref()),
+                    erp_opts.with_origin("source"),
+                )
+                .await?
             } else if let Some(ty) = doc_for {
                 let mut opts = ontology_io::DocOptions::new(ty);
                 opts.key = doc_key
@@ -811,7 +829,13 @@ async fn real_main() -> Result<()> {
                         format!(", {} unreadable", report.errors.len())
                     }
                 );
-                ingest_records_with(&mut src, &graph, Some(store.as_ref()), erp_opts).await?
+                ingest_records_with(
+                    &mut src,
+                    &graph,
+                    Some(store.as_ref()),
+                    erp_opts.with_origin("document"),
+                )
+                .await?
             } else if is_dir {
                 let ty = text_type.context("--text-type required when ingesting a directory")?;
                 let exts: Vec<&str> = text_ext.split(',').map(str::trim).collect();

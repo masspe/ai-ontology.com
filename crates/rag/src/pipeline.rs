@@ -239,6 +239,11 @@ impl RagPipeline {
             subgraph.seeds.extend(earlier);
         }
         enrich_with_transitive_closures(graph, &mut subgraph, 16, req.visible.as_ref());
+        let scored = if req.exclude_inferences {
+            drop_guesses(&mut subgraph, scored)
+        } else {
+            scored
+        };
         debug!(
             seeds = scored.len(),
             context_concepts = subgraph.concepts.len(),
@@ -658,6 +663,23 @@ pub(crate) fn parse_cited_answer(raw: &str) -> ParsedAnswer {
 /// Expand the retrieved subgraph along ontology-declared transitive relations
 /// (e.g. `partOf`, `locatedIn`). Capped at `max_extra` new concepts. Bypassed
 /// when `ONTOLOGY_DISABLE_TRANSITIVE_CLOSURE=1`.
+/// The AI layer switched off: a model's guesses leave the subgraph — the
+/// sheets, the links, and the links of the sheets that left — and the seeds.
+fn drop_guesses(subgraph: &mut Subgraph, scored: Vec<ScoredConcept>) -> Vec<ScoredConcept> {
+    subgraph.concepts.retain(|c| !c.is_guess());
+    let kept: std::collections::HashSet<ConceptId> =
+        subgraph.concepts.iter().map(|c| c.id).collect();
+    subgraph
+        .relations
+        .retain(|r| !r.is_guess() && kept.contains(&r.source) && kept.contains(&r.target));
+    subgraph.seeds.retain(|id| kept.contains(id));
+    subgraph.depth_of.retain(|id, _| kept.contains(id));
+    scored
+        .into_iter()
+        .filter(|s| kept.contains(&s.id))
+        .collect()
+}
+
 fn enrich_with_transitive_closures(
     graph: &OntologyGraph,
     subgraph: &mut Subgraph,
@@ -969,6 +991,63 @@ mod tests {
         let idx = Arc::new(HybridIndex::with_default_embedder(g));
         idx.reindex_all();
         RagPipeline::new(idx, llm)
+    }
+
+    /// The AI layer off: a model's guesses leave the seeds, the subgraph
+    /// and the prompt; on, they are in it, marked for the model.
+    #[tokio::test]
+    async fn the_switch_keeps_guesses_out_of_the_context() {
+        use ontology_graph::{PropertyValue, CONFIDENCE, ORIGIN, ORIGIN_MODEL};
+        let g = OntologyGraph::with_arc(ont());
+        let fact = g
+            .upsert_concept(
+                Concept::new(Default::default(), "Topic", "Payroll")
+                    .with_description("payroll is computed monthly")
+                    .with_property(ORIGIN, PropertyValue::Text("code".into())),
+            )
+            .unwrap();
+        let guess = g
+            .upsert_concept(
+                Concept::new(Default::default(), "Topic", "Payroll export")
+                    .with_description("payroll export guessed by the model")
+                    .with_property(ORIGIN, PropertyValue::Text(ORIGIN_MODEL.into()))
+                    .with_property(CONFIDENCE, PropertyValue::Number(0.4)),
+            )
+            .unwrap();
+        // `leads_to` is not symmetric, so the graph stores one edge, not a pair.
+        let mut link = Relation::new(Default::default(), "leads_to", fact, guess);
+        link.properties
+            .insert(ORIGIN.into(), PropertyValue::Text(ORIGIN_MODEL.into()));
+        g.add_relation(link).unwrap();
+        let llm = ScriptedModel::new(&["Cited: [#{first_allowed}]
+Answer: ok"]);
+        let pipe = pipeline_over(g, llm.clone());
+
+        let on = RetrievalRequest {
+            query: "payroll".into(),
+            ..Default::default()
+        };
+        let ans = pipe.answer_in_conversation(on, &[]).await.unwrap();
+        assert!(ans.subgraph.concepts.iter().any(|c| c.id == guess));
+        assert_eq!(ans.subgraph.relations.len(), 1);
+        let prompt = llm.request(0).messages[0].content.clone();
+        assert!(prompt.contains("origin=model"), "{prompt}");
+        assert!(prompt.contains("confidence=0.4"), "{prompt}");
+        assert!(PromptBuilder::system_message().contains("origin=model"));
+
+        let off = RetrievalRequest {
+            query: "payroll".into(),
+            exclude_inferences: true,
+            ..Default::default()
+        };
+        let ans = pipe.answer_in_conversation(off, &[]).await.unwrap();
+        assert!(ans.subgraph.concepts.iter().any(|c| c.id == fact));
+        assert!(!ans.subgraph.concepts.iter().any(|c| c.id == guess));
+        assert!(ans.subgraph.relations.is_empty());
+        assert!(ans.retrieved.iter().all(|s| s.id != guess));
+        assert!(!ans.subgraph.depth_of.contains_key(&guess));
+        let prompt = llm.request(1).messages[0].content.clone();
+        assert!(!prompt.contains("Payroll export"), "{prompt}");
     }
 
     /// An empty knowledge base still answers: nothing retrieved, no

@@ -17,7 +17,7 @@ compiler and the data dictionary already know and writes it down as sheets
 questions over a finance or a HR ontology can answer questions over the
 software.
 
-Two layers are needed, and only the first one exists today:
+Two layers are needed, and only the first one is filled today:
 
 | Layer | Says | Source | State |
 | ----- | ---- | ------ | ----- |
@@ -103,6 +103,17 @@ The same readers run from the web app (Importer › Code d'un logiciel) as
 one job, in the order xref → df → abl → docs, on paths under the folders
 the server was started with (`--import-root`); nothing is uploaded.
 
+**Every sheet and link says where it comes from.** The reserved property
+`origin` is stamped by the reader that wrote it: `code` (xref), `schema`
+(df), `source` (abl), `document` (uploads, help folder), `sync` (a data
+source), `person` (typed in the web app). What the model writes — the
+ingest assistant's proposals, later its descriptions and links — is stored
+with `origin = model` and a `confidence`, apart from the facts: a guess
+never overwrites a fact, and a fact arriving later replaces the guess and
+drops its confidence. The two properties are exempt from a closed type's
+property list, so they fit every type; the sheet page shows the layer
+(« D'après le schéma des bases ») and marks a guessed link.
+
 Three rules travel with the model as prompt hints (not executed logic):
 a table change impacts its writers first; an include change impacts every
 program including it; a question about an area is answered at module
@@ -147,7 +158,16 @@ question ──► retrieval (top-k seeds) ──► expansion (subgraph) ──
    stable, cached part), then the seeds with their properties, then the
    facts of the subgraph as `A —link→ B` lines with weights, under a
    character budget (facts and sheets share it; long lists are cut).
-4. **The model** answers and cites sheet ids; the UI shows the citations.
+4. **The model** answers and cites sheet ids; the UI shows the citations
+   and, under them, the layers the cited sheets rest on (« D'après : le
+   code, les sources · une déduction de l'IA (confiance 0.4) »). The
+   prompt tells the model that an `origin=model` sheet or link is a
+   deduction, to be said as such with its confidence.
+
+The AI layer has a switch — Réglages › « Utiliser les déductions de
+l'IA », on by default. Off, retrieval drops every guessed sheet and link
+(and the links that led to them) before the prompt is built: the answer
+rests on the imported facts only, fewer words, never a deduction.
 
 ## 5. What this design answers well, and what it cannot yet
 

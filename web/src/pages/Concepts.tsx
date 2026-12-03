@@ -567,7 +567,8 @@ export default function Concepts() {
     setBusy(true);
     setError(null);
     try {
-      await createConcept(data);
+      // A sheet typed by hand belongs to the person layer (plan K.3).
+      await createConcept({ ...data, properties: { origin: "person" } });
       setInfo(t("Fiche « {name} » créée.", { name: data.name }));
       setCreateOpen(false);
       setReloadTick((t) => t + 1);
@@ -1591,6 +1592,7 @@ function RelationsPanel({ concept, ontology, allConcepts }: RelationsPanelProps)
         relation_type: relType,
         source: concept.id,
         target: Number(targetId),
+        properties: { origin: "person" },
       });
       setAdding(false);
       setRelType("");

@@ -1011,6 +1011,7 @@ pub async fn sync(
                     IngestOptions {
                         upsert: true,
                         merge_properties: true,
+                        origin: Some("sync"),
                         ..Default::default()
                     },
                 )

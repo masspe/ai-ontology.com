@@ -150,6 +150,7 @@ export const pagesB: Record<string, string> = {
   "Fiches": "Sheets",
   "Description": "Description",
   "Pas de description.": "No description.",
+  "D'après {layer}": "Based on {layer}",
   "Corriger": "Edit",
   "Voir dans le graphe": "View in the graph",
   "Liens ({n})": "Links ({n})",

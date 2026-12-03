@@ -40,6 +40,7 @@ const mocked = api as unknown as {
 function makeSettings(active_provider = "default"): ServerSettings {
   return {
     retrieval: { top_k: 8, lexical_weight: 0.5, expansion_depth: 1 },
+    ai: { use_inferences: true },
     ui: { theme: "light", graph_layout: "dagre" },
     llm: {
       active_provider,

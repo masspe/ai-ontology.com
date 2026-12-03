@@ -19,6 +19,7 @@ it("renders the Settings page in English", async () => {
   setLang("en", false);
   vi.mocked(api.getSettings).mockResolvedValue({
     retrieval: { top_k: 8, lexical_weight: 0.5, expansion_depth: 1 },
+    ai: { use_inferences: true },
     ui: { theme: "light", graph_layout: "dagre" },
     llm: {
       active_provider: "default",

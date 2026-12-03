@@ -238,6 +238,20 @@ async fn an_obsolete_infomaniak_base_url_is_cleared_when_the_file_loads() {
     // ...and fields that did not exist in that file got their defaults.
     assert_eq!(view["retrieval"]["top_k"], 8);
     assert_eq!(view["ocr"]["provider"], "tesseract");
+    assert_eq!(view["ai"]["use_inferences"], true);
+
+    // The AI layer's switch is patched and survives a reload.
+    let (status, patched) = send_json(
+        &file,
+        "PATCH",
+        "/settings",
+        json!({ "ai": { "use_inferences": false } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["ai"]["use_inferences"], false);
+    let view = get_settings(&file).await;
+    assert_eq!(view["ai"]["use_inferences"], false);
 }
 
 #[tokio::test]

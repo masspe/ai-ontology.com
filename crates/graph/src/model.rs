@@ -100,6 +100,24 @@ pub type Property = (String, PropertyValue);
 /// from the facts; the name search and the index read it.
 pub const ALIASES: &str = "aliases";
 
+/// Where a sheet or a link comes from, as the `origin` property: the readers
+/// stamp their layer — `code` (cross-references), `schema` (dumps), `source`
+/// (program sources), `document`, `sync` (a data source), `person` — and a
+/// model's guess is `model`, with its `confidence` (0‥1) beside it. Facts and
+/// guesses never merge: a guess stays marked until a reader states the same.
+pub const ORIGIN: &str = "origin";
+pub const CONFIDENCE: &str = "confidence";
+pub const ORIGIN_MODEL: &str = "model";
+/// Properties every type accepts, declared in its list or not.
+pub const RESERVED_PROPERTIES: &[&str] = &[ORIGIN, CONFIDENCE];
+
+fn origin_of(props: &AHashMap<String, PropertyValue>) -> Option<&str> {
+    match props.get(ORIGIN) {
+        Some(PropertyValue::Text(t)) => Some(t.as_str()),
+        _ => None,
+    }
+}
+
 /// A node in the graph. `name` is a human-readable label, unique per
 /// concept type, used as the natural-language anchor in RAG retrieval.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -137,6 +155,16 @@ impl Concept {
         self.description = d.into();
         self
     }
+    /// The layer this sheet belongs to; `None` for a sheet from before origins.
+    pub fn origin(&self) -> Option<&str> {
+        origin_of(&self.properties)
+    }
+
+    /// True for a model's guess.
+    pub fn is_guess(&self) -> bool {
+        self.origin() == Some(ORIGIN_MODEL)
+    }
+
     pub fn with_property(mut self, k: impl Into<String>, v: PropertyValue) -> Self {
         self.properties.insert(k.into(), v);
         self
@@ -219,6 +247,16 @@ pub struct Relation {
 }
 
 impl Relation {
+    /// The layer this link belongs to; `None` for a link from before origins.
+    pub fn origin(&self) -> Option<&str> {
+        origin_of(&self.properties)
+    }
+
+    /// True for a model's guess.
+    pub fn is_guess(&self) -> bool {
+        self.origin() == Some(ORIGIN_MODEL)
+    }
+
     pub fn new(
         id: RelationId,
         relation_type: impl Into<String>,

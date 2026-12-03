@@ -53,9 +53,17 @@ use ontology_graph::{
 };
 use ontology_index::{HybridIndex, RetrievalRequest, ScoredConcept};
 use ontology_io::{
-    export_graph, ingest_records, CsvSource, IngestStats, JsonlSink, JsonlSource,
-    TextDocumentSource, TripleSource, XlsxSource,
+    export_graph, ingest_records_with, CsvSource, IngestOptions, IngestStats, JsonlSink,
+    JsonlSource, TextDocumentSource, TripleSource, XlsxSource,
 };
+
+/// An uploaded file's records: a document the person handed over.
+fn from_document() -> IngestOptions {
+    IngestOptions {
+        origin: Some("document"),
+        ..Default::default()
+    }
+}
 use ontology_rag::{
     infomaniak_base_url, v1_api_url, AnthropicModel, GeneratedRule, LanguageModel, LlmError,
     LlmRequest, LlmResponse, LlmStream, OntologyGenError, OpenAiModel, RagAnswer, RagPipeline,
@@ -529,6 +537,8 @@ impl SavedQueryStore {
 #[serde(default)]
 pub struct Settings {
     pub retrieval: RetrievalDefaults,
+    /// The AI layer's switch (plan K): off, answers rest on facts only.
+    pub ai: AiSettings,
     pub ui: UiPrefs,
     pub llm: LlmSettings,
     pub ocr: OcrSettings,
@@ -733,6 +743,27 @@ pub struct RetrievalDefaults {
     pub expansion_depth: u32,
 }
 
+/// « Utiliser les déductions de l'IA » — on by default; off, a model's
+/// guesses (`origin=model`) leave every answer's context.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiSettings {
+    pub use_inferences: bool,
+}
+
+impl Default for AiSettings {
+    fn default() -> Self {
+        Self {
+            use_inferences: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct AiSettingsPatch {
+    pub use_inferences: Option<bool>,
+}
+
 impl Default for RetrievalDefaults {
     fn default() -> Self {
         Self {
@@ -764,6 +795,7 @@ impl Default for UiPrefs {
 #[derive(Debug, Default, Deserialize)]
 pub struct SettingsPatch {
     pub retrieval: Option<RetrievalDefaultsPatch>,
+    pub ai: Option<AiSettingsPatch>,
     pub ui: Option<UiPrefsPatch>,
     pub llm: Option<LlmSettingsPatch>,
     pub ocr: Option<OcrSettingsPatch>,
@@ -3037,6 +3069,7 @@ async fn ask(
 ) -> Result<Response, ApiError> {
     req.retrieval.visible = visibility_for(&s, ctx.as_deref());
     req.retrieval.on_premises_domains = on_premises_policy(&s);
+    req.retrieval.exclude_inferences = !s.settings.read().ai.use_inferences;
     let question = req.retrieval.query.clone();
     let unrestricted = req.retrieval.visible.is_none();
     let lookup = sources::lookup(&s, &question, unrestricted).await;
@@ -3091,6 +3124,7 @@ async fn ask_stream(
 ) -> Result<Sse<futures::stream::BoxStream<'static, Result<Event, Infallible>>>, ApiError> {
     req.retrieval.visible = visibility_for(&s, ctx.as_deref());
     req.retrieval.on_premises_domains = on_premises_policy(&s);
+    req.retrieval.exclude_inferences = !s.settings.read().ai.use_inferences;
     let unrestricted = req.retrieval.visible.is_none();
     req.retrieval.extra_context = sources::lookup(&s, &req.retrieval.query, unrestricted)
         .await
@@ -3196,7 +3230,7 @@ async fn upload(
             let mut src = JsonlSource::open(tmp.path())
                 .await
                 .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-            ingest_records(&mut src, &s.graph, Some(s.store.as_ref()))
+            ingest_records_with(&mut src, &s.graph, Some(s.store.as_ref()), from_document())
                 .await
                 .map_err(ingest_api_error)?
         }
@@ -3205,7 +3239,7 @@ async fn upload(
             let mut src = TripleSource::open(tmp.path())
                 .await
                 .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-            ingest_records(&mut src, &s.graph, Some(s.store.as_ref()))
+            ingest_records_with(&mut src, &s.graph, Some(s.store.as_ref()), from_document())
                 .await
                 .map_err(ingest_api_error)?
         }
@@ -3216,7 +3250,7 @@ async fn upload(
             let mut src = CsvSource::open(tmp.path(), ty)
                 .await
                 .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-            ingest_records(&mut src, &s.graph, Some(s.store.as_ref()))
+            ingest_records_with(&mut src, &s.graph, Some(s.store.as_ref()), from_document())
                 .await
                 .map_err(ingest_api_error)?
         }
@@ -3226,7 +3260,7 @@ async fn upload(
             let tmp = persist_temp(&bytes, "xlsx").await?;
             let mut src = XlsxSource::open(tmp.path(), ty)
                 .map_err(|e| ApiError::BadRequest(e.to_string()))?;
-            ingest_records(&mut src, &s.graph, Some(s.store.as_ref()))
+            ingest_records_with(&mut src, &s.graph, Some(s.store.as_ref()), from_document())
                 .await
                 .map_err(ingest_api_error)?
         }
@@ -3258,7 +3292,7 @@ async fn upload(
                 .await
                 .map_err(|e| ApiError::Store(e.to_string()))?;
             let mut src = TextDocumentSource::from_files(ty, [path]);
-            ingest_records(&mut src, &s.graph, Some(s.store.as_ref()))
+            ingest_records_with(&mut src, &s.graph, Some(s.store.as_ref()), from_document())
                 .await
                 .map_err(ingest_api_error)?
         }
@@ -3519,6 +3553,7 @@ async fn subgraph_handler(
             visible: who.clone(),
             on_premises_domains: None,
             extra_context: None,
+            exclude_inferences: false,
             query: q.clone(),
             top_k: 8,
             lexical_weight: 0.5,
@@ -3795,6 +3830,7 @@ async fn run_query(
         visible: None,
         on_premises_domains: None,
         extra_context: None,
+        exclude_inferences: !s.settings.read().ai.use_inferences,
         query: q.query.clone(),
         top_k: q.top_k,
         lexical_weight: q.lexical_weight,
@@ -3839,6 +3875,11 @@ async fn patch_settings(State(s): State<AppState>, Json(patch): Json<SettingsPat
         }
         if let Some(v) = r.expansion_depth {
             current.retrieval.expansion_depth = v;
+        }
+    }
+    if let Some(a) = patch.ai {
+        if let Some(v) = a.use_inferences {
+            current.ai.use_inferences = v;
         }
     }
     if let Some(u) = patch.ui {

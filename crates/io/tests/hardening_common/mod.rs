@@ -294,6 +294,7 @@ pub const UPSERT: IngestOptions = IngestOptions {
     merge_properties: false,
     prune_max_fraction: 0.25,
     prune_keep: &[],
+    origin: None,
 };
 
 /// The kind label of each record journaled to `store`, in order.

@@ -44,6 +44,7 @@ const mocked = api as unknown as {
 function makeSettings(over: Partial<ServerSettings> = {}): ServerSettings {
   return {
     retrieval: { top_k: 8, lexical_weight: 0.5, expansion_depth: 1 },
+    ai: { use_inferences: true },
     ui: { theme: "light", graph_layout: "dagre" },
     llm: {
       active_provider: "default",
@@ -75,6 +76,7 @@ function makeSettings(over: Partial<ServerSettings> = {}): ServerSettings {
 function mergeSettings(base: ServerSettings, patch: SettingsPatch): ServerSettings {
   return {
     retrieval: { ...base.retrieval, ...patch.retrieval },
+    ai: { ...base.ai, ...patch.ai },
     ui: { ...base.ui, ...patch.ui },
     llm: { ...base.llm, ...(patch.llm as Partial<LlmSettings>) },
     ocr: { ...base.ocr, ...(patch.ocr as Partial<OcrSettings>) },
@@ -184,6 +186,17 @@ describe("Settings page — retrieval defaults and UI preferences", () => {
     await waitFor(() =>
       expect(mocked.patchSettings).toHaveBeenCalledWith({ retrieval: { expansion_depth: 3 } }),
     );
+  });
+
+  it("switches the AI layer off and on", async () => {
+    const { user } = renderPage(<Settings />);
+    const toggle = await screen.findByRole("checkbox", { name: "Utiliser les déductions de l'IA" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(mocked.patchSettings).toHaveBeenCalledWith({ ai: { use_inferences: false } }));
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(mocked.patchSettings).toHaveBeenCalledWith({ ai: { use_inferences: true } }));
   });
 
   it("patches the theme and the graph layout", async () => {

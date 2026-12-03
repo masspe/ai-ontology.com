@@ -9,6 +9,7 @@ use ahash::AHashSet;
 use async_trait::async_trait;
 use ontology_graph::{
     Concept, ConceptId, GraphError, Ontology, OntologyGraph, PropertyValue, Relation, RelationId,
+    CONFIDENCE, ORIGIN, ORIGIN_MODEL,
 };
 use ontology_storage::{LogRecord, Store};
 use std::collections::BTreeSet;
@@ -212,6 +213,9 @@ pub struct IngestOptions {
     /// the schema dump both declare `Table` and `Field`, and a field no
     /// program touches is the dump's to keep. Names of either kind.
     pub prune_keep: &'static [&'static str],
+    /// The layer the records belong to, stamped as `origin` on every sheet
+    /// and link that has none; a fact origin replaces a model's guess.
+    pub origin: Option<&'static str>,
 }
 
 /// Below this many sheets a type is too small for a share to mean
@@ -243,7 +247,26 @@ impl IngestOptions {
             } else {
                 &[]
             },
+            origin: None,
         }
+    }
+
+    /// The same options, the records stamped with `origin`.
+    pub fn with_origin(mut self, origin: &'static str) -> Self {
+        self.origin = Some(origin);
+        self
+    }
+}
+
+/// `origin` on a sheet's or link's properties: set when absent; a fact
+/// origin replaces a model's guess and drops its confidence.
+fn stamp_origin(props: &mut ahash::AHashMap<String, PropertyValue>, origin: &'static str) {
+    let guessed = matches!(props.get(ORIGIN), Some(PropertyValue::Text(t)) if t == ORIGIN_MODEL);
+    if guessed && origin != ORIGIN_MODEL {
+        props.remove(CONFIDENCE);
+    }
+    if guessed || !props.contains_key(ORIGIN) {
+        props.insert(ORIGIN.into(), PropertyValue::Text(origin.into()));
     }
 }
 
@@ -255,6 +278,7 @@ impl Default for IngestOptions {
             merge_properties: false,
             prune_max_fraction: 0.25,
             prune_keep: &[],
+            origin: None,
         }
     }
 }
@@ -739,6 +763,9 @@ impl<'a> Ingester<'a> {
                         c.description = prev.description.clone();
                     }
                 }
+                if let Some(o) = self.opts.origin {
+                    stamp_origin(&mut c.properties, o);
+                }
                 // The sheet already there, unchanged: nothing to journal.
                 if prev.name == c.name
                     && prev.description == c.description
@@ -760,6 +787,9 @@ impl<'a> Ingester<'a> {
             c.id = id;
             self.stats.updated += 1;
             self.pending_updated += 1;
+        }
+        if let Some(o) = self.opts.origin {
+            stamp_origin(&mut c.properties, o);
         }
         self.check_pending_conflicts(&c)?;
         self.graph.prepare_concept(&mut c)?;
@@ -897,7 +927,11 @@ impl<'a> Ingester<'a> {
             }
             Record::Relation(r) => {
                 self.note_edge(r.source, r.target, &r.relation_type);
-                self.add_relation(r.clone()).await?;
+                let mut r = r.clone();
+                if let Some(o) = self.opts.origin {
+                    stamp_origin(&mut r.properties, o);
+                }
+                self.add_relation(r).await?;
                 Ok(true)
             }
             Record::NamedRelation {
@@ -920,6 +954,11 @@ impl<'a> Ingester<'a> {
                 match (src, tgt) {
                     (Some(s), Some(t)) => {
                         self.note_edge(s, t, relation_type);
+                        let mut properties = properties.clone();
+                        if let Some(o) = self.opts.origin {
+                            stamp_origin(&mut properties, o);
+                        }
+                        let properties = &properties;
                         if self.opts.upsert
                             && self
                                 .upsert_relation(s, t, relation_type, *weight, properties)

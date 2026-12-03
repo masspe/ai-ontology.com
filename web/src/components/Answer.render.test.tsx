@@ -66,6 +66,21 @@ describe("Answer", () => {
     expect(chips[11]).toHaveTextContent("T · n11");
   });
 
+  it("says which layers the cited sheets come from, and nothing for sheets without an origin", () => {
+    const layered: Concept[] = [
+      { id: 1, concept_type: "Table", name: "appdb.emp", properties: { origin: "schema" } },
+      { id: 2, concept_type: "Screen", name: "gl100", properties: { origin: "model", confidence: 0.6 } },
+      { id: 3, concept_type: "Program", name: "pr100.w", properties: { origin: "code" } },
+    ];
+    renderPage(<Answer text={"Both.\nCited: [#1, #2]"} concepts={layered} />);
+    // Only the cited sheets count: #3's code layer is not named.
+    expect(document.querySelector(".answer-basis")).toHaveTextContent("D'après : le schéma des bases · une déduction de l'IA (confiance 0.6)");
+
+    document.body.innerHTML = "";
+    renderPage(<Answer text={"Old.\nCited: [#1]"} concepts={concepts} />);
+    expect(document.querySelector(".answer-basis")).toBeNull();
+  });
+
   it("renders no sheet row without sheets, and the cursor while streaming", () => {
     renderPage(<Answer text="…" cursor />);
     expect(document.querySelector(".citations")).toBeNull();

@@ -30,9 +30,18 @@ use axum::{
     Json,
 };
 use ontology_graph::{
-    Action, ActionId, Concept, ConceptId, Ontology, OntologyGraph, Relation, RelationId, Rule,
-    RuleId,
+    Action, ActionId, Concept, ConceptId, Ontology, OntologyGraph, PropertyValue, Relation,
+    RelationId, Rule, RuleId, CONFIDENCE, ORIGIN, ORIGIN_MODEL,
 };
+
+/// A model's output is a guess: marked, with its confidence.
+fn mark_guess(props: &mut ahash::AHashMap<String, PropertyValue>, confidence: f32) {
+    props.insert(ORIGIN.into(), PropertyValue::Text(ORIGIN_MODEL.into()));
+    props.insert(
+        CONFIDENCE.into(),
+        PropertyValue::Number(f64::from(confidence)),
+    );
+}
 use ontology_io::{
     decode_to_utf8, detect_language, ApplyDecision, ApplyOutcome, ApplyReport, DecisionAction,
     OntologyProposal, ProposalSource,
@@ -383,10 +392,18 @@ pub(crate) async fn apply(
         let prepared: Result<(bool, Concept), ontology_graph::GraphError> =
             match (action, existing_id) {
                 (DecisionAction::Merge, Some(id)) => {
+                    // A guess never rewrites a fact: on a sheet a reader
+                    // wrote, the model's text is dropped and its properties
+                    // only fill what is missing. A model's own sheet takes
+                    // the new guess, re-marked.
+                    let existing = s.graph.get_concept(id).ok();
+                    let fact = existing
+                        .as_ref()
+                        .is_some_and(|e| e.origin().is_some() && !e.is_guess());
                     let patch = ontology_graph::ConceptPatch {
                         labels: None,
                         name: Some(c.name.clone()),
-                        description: if c.description.is_empty() {
+                        description: if c.description.is_empty() || fact {
                             None
                         } else {
                             Some(c.description.clone())
@@ -394,12 +411,18 @@ pub(crate) async fn apply(
                         properties: if c.properties.is_empty() {
                             None
                         } else {
-                            let mut m = ahash::AHashMap::new();
+                            let mut m = existing.map(|e| e.properties).unwrap_or_default();
                             for (k, v) in &c.properties {
+                                if fact && m.contains_key(k) {
+                                    continue;
+                                }
                                 m.insert(
                                     k.clone(),
                                     ontology_graph::PropertyValue::from_loose_text(v),
                                 );
+                            }
+                            if !fact {
+                                mark_guess(&mut m, c.confidence);
                             }
                             Some(m)
                         },
@@ -434,6 +457,7 @@ pub(crate) async fn apply(
                             .properties
                             .insert(k.clone(), ontology_graph::PropertyValue::from_loose_text(v));
                     }
+                    mark_guess(&mut concept.properties, c.confidence);
                     s.graph
                         .prepare_concept(&mut concept)
                         .map(|()| (false, concept))
@@ -556,6 +580,7 @@ pub(crate) async fn apply(
         if let Some(w) = r.weight {
             rel.weight = w;
         }
+        mark_guess(&mut rel.properties, r.confidence);
         let outcome: Result<RelationId, String> = async {
             s.graph
                 .prepare_relation(&mut rel)

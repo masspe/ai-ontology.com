@@ -524,7 +524,7 @@ describe("Concepts page — create concept", () => {
     await user.click(create);
 
     await waitFor(() =>
-      expect(mocked.createConcept).toHaveBeenCalledWith({ name: "Globex", concept_type: "Person", description: "A rival" }),
+      expect(mocked.createConcept).toHaveBeenCalledWith({ name: "Globex", concept_type: "Person", description: "A rival", properties: { origin: "person" } }),
     );
     expect(await screen.findByText('Fiche « Globex » créée.')).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -856,7 +856,7 @@ describe("Concepts page — relations panel", () => {
     await user.selectOptions(targetSel, "2");
     await user.click(within(panel).getByRole("button", { name: "Ajouter" }));
     await waitFor(() =>
-      expect(mocked.createRelation).toHaveBeenCalledWith({ relation_type: "works_for", source: 1, target: 2 }),
+      expect(mocked.createRelation).toHaveBeenCalledWith({ relation_type: "works_for", source: 1, target: 2, properties: { origin: "person" } }),
     );
     await waitFor(() => expect(within(panel).getAllByRole("listitem")).toHaveLength(4));
     expect(within(panel).queryByRole("combobox")).not.toBeInTheDocument(); // form closed
