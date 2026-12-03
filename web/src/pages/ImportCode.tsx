@@ -20,6 +20,11 @@ const POLL_MS = 1_000;
 type StepReport = { step: string } & Record<string, number | string>;
 
 const EXTRA: Record<string, string[]> = { xref: ["bytes", "refused"], df: ["tables"], abl: ["files", "unreadable"], docs: ["files", "attached", "unmatched"] };
+const stepLabel = (s: StepReport) =>
+  ({ xref: t("Références croisées"), df: `${t("Schéma")} ${s.db ?? ""}`.trim(), abl: t("Sources"), docs: t("Aide") })[s.step] ?? s.step;
+const sum = (steps: StepReport[], k: string) => steps.reduce((n, s) => n + (Number(s[k]) || 0), 0);
+/** Codes like « ab123 » between parentheses in a page's title; a page without one is keyed by its file name. */
+const DEFAULT_KEY = "\\(([a-z]{2}\\d{3}[a-z0-9]*)\\)";
 const extraLabel = (k: string) =>
   ({ bytes: t("octets"), refused: t("fichiers refusés"), tables: t("tables"), files: t("fichiers"), unreadable: t("illisibles"), attached: t("rattachés"), unmatched: t("sans fiche") })[k] ?? k;
 
@@ -34,7 +39,7 @@ export default function ImportCode() {
   const [abl, setAbl] = useState("");
   const [docsDir, setDocsDir] = useState("");
   const [docsType, setDocsType] = useState("Screen");
-  const [docsKey, setDocsKey] = useState("");
+  const [docsKey, setDocsKey] = useState(DEFAULT_KEY);
   const [job, setJob] = useState<Job | null>(null);
 
   const follow = (id: number) => setJob({ id, status: "running", progress: 0, log: [], message: "" } as unknown as Job);
@@ -83,6 +88,8 @@ export default function ImportCode() {
   };
   const setDump = (i: number, patch: Partial<{ path: string; db: string }>) => setDf((x) => x.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const steps = (job?.result as { steps?: StepReport[] } | undefined)?.steps;
+  const docsStep = steps?.find((s) => s.step === "docs");
+  const noPageFoundItsSheet = docsStep !== undefined && Number(docsStep.attached) === 0 && Number(docsStep.unmatched) > 0;
 
   return (
     <>
@@ -137,7 +144,7 @@ export default function ImportCode() {
           </label>
           <label className="field">
             <span>{t("Clé des documents (regex, premier groupe = nom de la fiche)")}</span>
-            <input value={docsKey} onChange={(e) => setDocsKey(e.target.value)} placeholder="\(([a-z]{2}\d{3}[a-z0-9]*)\)" />
+            <input value={docsKey} onChange={(e) => setDocsKey(e.target.value)} placeholder={DEFAULT_KEY} />
           </label>
         </div>
         <button className="btn-primary" disabled={empty || running || !roots?.length} onClick={() => void start()}>
@@ -149,12 +156,20 @@ export default function ImportCode() {
         <Card title={t("Déroulement")}>
           {running && <ThinBar done={job.progress} total={job.total} label={t("Import en cours")} />}
           <p className="muted" style={{ marginTop: 8 }}>
-            {job.status === "done" && <span className="badge badge-success">✓ OK</span>}
+            {job.status === "done" && <span className="badge badge-success">✓ {t("Terminé")}</span>}
             {job.status === "failed" && <span className="badge badge-danger">✕ {t("Échec")}</span>}
             {(job.status === "cancelled" || job.status === "interrupted") && <span className="badge badge-warn">■ {t("Arrêtée")}</span>}
-            {running && job.total ? <span className="badge badge-accent">{t("étape {n} / {total}", { n: job.progress + 1, total: job.total })}</span> : null} {job.message}
+            {running && job.total ? <span className="badge badge-accent">{t("étape {n} / {total}", { n: Math.min(job.progress + 1, job.total), total: job.total })}</span> : null}{" "}
+            {job.status === "done" && steps
+              ? t("{c} fiches créées, {r} liens, {u} mises à jour, {n} inchangées.", { c: sum(steps, "concepts"), r: sum(steps, "relations"), u: sum(steps, "updated"), n: sum(steps, "unchanged") })
+              : job.message}
           </p>
-          {job.log?.length > 0 && <pre className="log-tail">{job.log.slice(-6).join("\n")}</pre>}
+          {noPageFoundItsSheet && (
+            <p className="muted">
+              ⚠ {t("Aucune page d'aide n'a trouvé sa fiche : la clé n'extrait pas le nom de la fiche du titre ni du nom de fichier, ou les fiches de ce type ne sont pas encore importées.")}
+            </p>
+          )}
+          {job.status !== "done" && job.log?.length > 0 && <pre className="log-tail">{job.log.slice(-6).join("\n")}</pre>}
           {steps && (
             <div className="table-scroll">
               <table className="table">
@@ -166,7 +181,7 @@ export default function ImportCode() {
                 <tbody>
                   {steps.map((s) => (
                     <tr key={s.step}>
-                      <td>{s.step}</td><td>{s.concepts}</td><td>{s.relations}</td><td>{s.updated}</td><td>{s.unchanged}</td>
+                      <td>{stepLabel(s)}</td><td>{s.concepts}</td><td>{s.relations}</td><td>{s.updated}</td><td>{s.unchanged}</td>
                       <td className="muted">{(EXTRA[s.step] ?? []).map((k) => `${s[k]} ${extraLabel(k)}`).join(" · ")}</td>
                     </tr>
                   ))}

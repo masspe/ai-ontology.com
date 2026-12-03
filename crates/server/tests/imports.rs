@@ -186,8 +186,11 @@ async fn the_code_is_imported_in_order_from_the_server_disk() {
     let job = wait_job(&w, id).await;
     assert_eq!(job["status"], "done", "{job}");
     assert_eq!(job["kind"], "import");
-    assert_eq!(job["progress"], 4);
-    assert_eq!(job["total"], 4);
+    // Four steps and the index rebuild: the bar ends on the rebuild.
+    assert_eq!(job["progress"], 5);
+    assert_eq!(job["total"], 5);
+    assert_eq!(job["message"], "search index rebuilt");
+    assert_eq!(job["result"]["steps"][1]["db"], "appdb");
     let steps: Vec<&str> = job["result"]["steps"]
         .as_array()
         .unwrap()

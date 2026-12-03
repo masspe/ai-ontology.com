@@ -68,15 +68,17 @@ fn opts() -> DocOptions {
 async fn a_help_page_becomes_the_screens_description_and_text() {
     let (graph, store) = screens().await;
     let (mut src, report) = DocSource::from_graph(&docs_dir(), &opts(), &graph).unwrap();
+    // Two pages keyed by the regex, `gl101.txt` by its file name when the
+    // regex matches nothing in it.
     assert_eq!(
         (report.files, report.attached, report.unmatched),
-        (5, 2, 3),
+        (5, 3, 2),
         "{report:?}"
     );
     let stats = ingest_records_with(&mut src, &graph, Some(&store), MERGE)
         .await
         .unwrap();
-    assert_eq!(stats.updated, 1, "{stats:?}");
+    assert_eq!(stats.updated, 2, "{stats:?}");
 
     let id = graph.find_by_name("Screen", "gl100").unwrap();
     let c = graph.get_concept(id).unwrap();

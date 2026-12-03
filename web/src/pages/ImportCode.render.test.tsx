@@ -18,10 +18,11 @@ import * as api from "../api";
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
 
 const done = {
-  id: 7, kind: "import", label: "code", status: "done", progress: 4, total: 4, message: "rebuilding the search index", log: ["xref: {}", "rebuilding the search index"],
+  id: 7, kind: "import", label: "code", status: "done", progress: 4, total: 4, message: "search index rebuilt", log: ["xref: {}", "search index rebuilt"],
   result: { steps: [
     { step: "xref", concepts: 12, relations: 30, updated: 0, unchanged: 0, bytes: 2048, refused: 0 },
-    { step: "df", concepts: 3, relations: 9, updated: 2, unchanged: 1, tables: 3 },
+    { step: "df", concepts: 3, relations: 9, updated: 2, unchanged: 1, tables: 3, db: "appdb" },
+    { step: "docs", concepts: 0, relations: 0, updated: 0, unchanged: 0, files: 5, attached: 0, unmatched: 5 },
   ] },
 };
 
@@ -64,7 +65,7 @@ describe("ImportCode page", () => {
       xref_dir: "/corpus/xref", xref_roots: ["src", "lib"],
       df: [{ path: "/corpus/appdb.df", db: "appdb" }],
       abl_dir: "/corpus/src",
-      docs: { dir: "/corpus/help", concept_type: "Screen", key: undefined },
+      docs: { dir: "/corpus/help", concept_type: "Screen", key: "\\(([a-z]{2}\\d{3}[a-z0-9]*)\\)" },
     });
     expect(await screen.findByRole("button", { name: "En cours…" })).toBeDisabled();
     const bar = await screen.findByRole("progressbar", {}, { timeout: 3000 });
@@ -73,12 +74,20 @@ describe("ImportCode page", () => {
     expect(screen.getByText(/reading the cross-references/)).toBeInTheDocument();
     m.listJobs.mockResolvedValue({ jobs: [done] });
     await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull(), { timeout: 3000 });
-    expect(screen.getByText("✓ OK")).toHaveClass("badge-success");
+    expect(screen.getByText("✓ Terminé")).toHaveClass("badge-success");
+    // The totals over the steps replace the last log line; the log is gone.
+    expect(screen.getByText(/15 fiches créées, 39 liens, 2 mises à jour, 1 inchangées\./)).toBeInTheDocument();
+    expect(screen.queryByText(/search index rebuilt/)).toBeNull();
+    // Not one help page found its sheet: said in words.
+    expect(screen.getByText(/Aucune page d'aide n'a trouvé sa fiche/)).toBeInTheDocument();
     const rows = screen.getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("xref123000");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Références croisées123000");
     expect(rows[0]).toHaveTextContent("2048 octets · 0 fichiers refusés");
+    expect(rows[1]).toHaveTextContent("Schéma appdb");
     expect(rows[1]).toHaveTextContent("3 tables");
+    expect(rows[2]).toHaveTextContent("Aide");
+    expect(rows[2]).toHaveTextContent("5 fichiers · 0 rattachés · 5 sans fiche");
     expect(screen.getByRole("button", { name: "Lancer l'import" })).toBeEnabled();
   });
 

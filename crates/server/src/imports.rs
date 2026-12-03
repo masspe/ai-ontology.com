@@ -313,7 +313,9 @@ async fn ingest<S: Source + ?Sized>(
 }
 
 async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, String> {
-    let total = steps.len() as u64;
+    // The index rebuild at the end is the last step: the bar reaches the
+    // end only once the search knows the new sheets.
+    let total = steps.len() as u64 + 1;
     let mut reports = Vec::with_capacity(steps.len());
     for (i, step) in steps.into_iter().enumerate() {
         if job.cancelled() {
@@ -338,6 +340,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
             }
             Step::Df { path, db } => {
                 job.log(format!("reading the schema dump {} ({db})", path.display()));
+                let name = db.clone();
                 let (mut src, tables) = tokio::task::spawn_blocking(move || {
                     DfSource::from_graph(&path, &db, &graph).map_err(|e| e.to_string())
                 })
@@ -345,6 +348,7 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
                 .map_err(|e| e.to_string())??;
                 let mut r = ingest(&st, &mut src, false, origin).await?;
                 r["tables"] = json!(tables);
+                r["db"] = json!(name);
                 r
             }
             Step::Abl { dir } => {
@@ -374,10 +378,12 @@ async fn run(st: AppState, steps: Vec<Step>, job: JobHandle) -> Result<Value, St
         job.log(format!("{name}: {report}"));
         reports.push(report);
     }
-    job.progress(total, Some(total));
     // The index learns the new sheets in one pass, as after any bulk load.
+    job.progress(total - 1, Some(total));
     job.log("rebuilding the search index");
     st.index.reindex_all();
+    job.progress(total, Some(total));
+    job.log("search index rebuilt");
     Ok(json!({ "steps": reports }))
 }
 

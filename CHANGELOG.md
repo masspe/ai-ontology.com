@@ -6,6 +6,9 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Importer › Code d'un logiciel: the progress counted the index rebuild outside its total (« étape 6 / 5 ») and the finished job kept the last log line as its state; the rebuild is now the last step, a finished import says « Terminé » with the totals over its steps, the steps are named (Références croisées, Schéma <base>, Sources, Aide), and an import where no help page found its sheet says so. The document key starts filled with the usual pattern, and a page the key does not match is keyed by its file name, as without a key.
+
 ### Added
 - The two layers (plan K.3): every sheet and link records its `origin` (`code`, `schema`, `source`, `document`, `sync`, `person`, `model`); what the model proposes is stored as a guess with a `confidence`, never merged into a fact, and a fact arriving later replaces the guess. The sheet page shows the layer and marks guessed links, the answer says what it rests on (« D'après : le code · une déduction de l'IA (confiance 0.4) »), and Réglages › « Utiliser les déductions de l'IA » (default on; `PATCH /settings {"ai":{"use_inferences":false}}`) keeps every guess out of retrieval when off.
   On the ingest review, « fusionner » onto a sheet the model did not write fills its missing properties and keeps its description; onto the model's own sheet it replaces them, re-marked.

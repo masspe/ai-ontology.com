@@ -259,15 +259,20 @@ impl DocSource {
                 .and_then(|s| s.to_str())
                 .unwrap_or_default()
                 .to_string();
-            let key = match &opts.key {
-                Some(re) => title
-                    .as_deref()
-                    .and_then(|t| re.captures(t))
-                    .or_else(|| re.captures(&stem))
-                    .and_then(|c| c.get(1).map(|m| m.as_str().to_lowercase())),
-                None => Some(stem.to_lowercase()),
-            };
-            match key.and_then(|k| names.get(&k)) {
+            // The key from the title, else from the file name; a page the
+            // regex does not match is keyed by its file name, as without one.
+            let key = opts
+                .key
+                .as_ref()
+                .and_then(|re| {
+                    title
+                        .as_deref()
+                        .and_then(|t| re.captures(t))
+                        .or_else(|| re.captures(&stem))
+                        .and_then(|c| c.get(1).map(|m| m.as_str().to_lowercase()))
+                })
+                .unwrap_or_else(|| stem.to_lowercase());
+            match names.get(&key) {
                 Some(name) => {
                     // Several pages about one sheet: the first gives the
                     // description, the texts follow each other.
