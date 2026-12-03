@@ -15,7 +15,7 @@ mod hardening_common;
 
 use hardening_common::*;
 use http::StatusCode;
-use ontology_graph::{ActionId, ConceptId, OntologyGraph, RuleId};
+use ontology_graph::{ActionId, ConceptId, ConceptType, OntologyGraph, RuleId};
 use ontology_rag::{LlmError, LlmResponse, TokenUsage};
 use ontology_server::build_router;
 use ontology_storage::{FlakyStore, RecordKind};
@@ -700,4 +700,53 @@ async fn apply_skipped_types_leave_the_schema_alone() {
     );
     assert_eq!(fingerprint(&graph), before);
     assert_eq!(store.records_written(), 0);
+}
+
+/// A closed type (a declared property list) still takes the assistant's
+/// stamps — the document a sheet came from and its language — while a
+/// property the model made up is refused by name, not dropped.
+#[tokio::test]
+async fn apply_create_on_a_closed_type_keeps_the_stamps_and_names_a_stray_property() {
+    let mut o = ontology();
+    o.add_concept_type(ConceptType {
+        name: "Closed".into(),
+        properties: Some(vec!["code".into()]),
+        ..Default::default()
+    });
+    let store = Arc::new(FlakyStore::new());
+    let graph = OntologyGraph::with_arc(o);
+    let llm = ScriptedLlm::new(vec![reply(
+        r#"{"concepts":[
+            {"client_ref":"c0","concept_type":"Closed","name":"Acme","properties":[["code","7"]]},
+            {"client_ref":"c1","concept_type":"Closed","name":"Beta","properties":[["menu","Tools"]]}]}"#,
+    )]);
+    let app = build_router(state_with_llm(store, graph.clone(), llm));
+
+    let (st, proposal) = analyze(
+        &app,
+        &[("language_hint", "fr")],
+        ("note.txt", b"Acme and Beta.\n"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{proposal}");
+    let report = apply(&app, proposal.clone(), accept_all(&proposal), false).await;
+    assert_eq!(report["created"], 1, "{report}");
+    assert_eq!(report["failed"], 1, "{report}");
+
+    let id = graph.find_by_name("Closed", "Acme").unwrap();
+    let props = serde_json::to_value(&graph.get_concept(id).unwrap().properties).unwrap();
+    assert_eq!(props["source_file"], proposal["source"]["name"]);
+    assert_eq!(props["lang"], "fr");
+    assert_eq!(props["origin"], "model");
+    assert_eq!(props["code"], 7.0);
+
+    // The server renumbers client refs; find the refusal by its status.
+    let concepts = report["concepts"].as_array().unwrap();
+    let failed = concepts
+        .iter()
+        .find(|o| o[1]["status"] == "failed")
+        .unwrap()
+        .to_string();
+    assert!(failed.contains("`menu`"), "{failed}");
+    assert!(graph.find_by_name("Closed", "Beta").is_none());
 }

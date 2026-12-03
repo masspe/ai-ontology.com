@@ -266,8 +266,10 @@ A sheet or link carries the reserved property `origin` (`code`, `schema`,
 `confidence`. `IngestOptions::with_origin` stamps every record a reader
 writes; an incoming fact replaces a guess (and drops its confidence) but
 never the other way round, and a guess never fills a key a fact already
-has (`ingest_review` merges). The graph exempts both properties from
-closed-type validation (`RESERVED_PROPERTIES`). `Settings.ai.use_inferences`
+has (`ingest_review` merges). The graph exempts both properties, and the
+assistant's `source_file` and `lang` stamps, from closed-type validation
+(`RESERVED_PROPERTIES`); a property the model made up on a closed type
+still fails that sheet by name. `Settings.ai.use_inferences`
 (default `true`, `PATCH /settings`) sets `RetrievalRequest::exclude_inferences`
 on every ask: when set, `RagPipeline::ground` removes guessed concepts and
 relations — and the relations that only reached a dropped concept — from

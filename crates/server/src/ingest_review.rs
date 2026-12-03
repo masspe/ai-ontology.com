@@ -31,7 +31,7 @@ use axum::{
 };
 use ontology_graph::{
     Action, ActionId, Concept, ConceptId, Ontology, OntologyGraph, PropertyValue, Relation,
-    RelationId, Rule, RuleId, CONFIDENCE, ORIGIN, ORIGIN_MODEL,
+    RelationId, Rule, RuleId, CONFIDENCE, LANG, ORIGIN, ORIGIN_MODEL, SOURCE_FILE,
 };
 
 /// A model's output is a guess: marked, with its confidence.
@@ -440,7 +440,7 @@ pub(crate) async fn apply(
                     // The document it came from: the sheet shows it (lot B.2).
                     if let Some(src) = proposal.source.as_ref() {
                         concept.properties.insert(
-                            "source_file".into(),
+                            SOURCE_FILE.into(),
                             ontology_graph::PropertyValue::Text(src.name.clone()),
                         );
                     }
@@ -448,7 +448,7 @@ pub(crate) async fn apply(
                     // and downstream filters can disambiguate by locale.
                     if let Some(lang) = proposal.language.as_ref() {
                         concept.properties.insert(
-                            "lang".into(),
+                            LANG.into(),
                             ontology_graph::PropertyValue::Text(lang.code.clone()),
                         );
                     }

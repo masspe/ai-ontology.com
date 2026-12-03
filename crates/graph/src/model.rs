@@ -108,8 +108,13 @@ pub const ALIASES: &str = "aliases";
 pub const ORIGIN: &str = "origin";
 pub const CONFIDENCE: &str = "confidence";
 pub const ORIGIN_MODEL: &str = "model";
-/// Properties every type accepts, declared in its list or not.
-pub const RESERVED_PROPERTIES: &[&str] = &[ORIGIN, CONFIDENCE];
+/// What the ingest assistant stamps on a sheet it creates: the document it
+/// came from and the language it was written in.
+pub const SOURCE_FILE: &str = "source_file";
+pub const LANG: &str = "lang";
+/// Properties every type accepts, declared in its list or not: the stamps
+/// above, which no one declares on a type.
+pub const RESERVED_PROPERTIES: &[&str] = &[ORIGIN, CONFIDENCE, SOURCE_FILE, LANG];
 
 fn origin_of(props: &AHashMap<String, PropertyValue>) -> Option<&str> {
     match props.get(ORIGIN) {
