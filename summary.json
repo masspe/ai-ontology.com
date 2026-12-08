@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-08",
+  "crates": {
+    "cli": {
+      "covered": 2143,
+      "total": 2365,
+      "pct": 90.6
+    },
+    "graph": {
+      "covered": 3736,
+      "total": 3849,
+      "pct": 97.1
+    },
+    "index": {
+      "covered": 996,
+      "total": 1008,
+      "pct": 98.8
+    },
+    "io": {
+      "covered": 5075,
+      "total": 5355,
+      "pct": 94.8
+    },
+    "rag": {
+      "covered": 3717,
+      "total": 3869,
+      "pct": 96.1
+    },
+    "server": {
+      "covered": 8892,
+      "total": 9429,
+      "pct": 94.3
+    },
+    "storage": {
+      "covered": 4184,
+      "total": 4605,
+      "pct": 90.9
+    }
+  },
+  "rust": {
+    "covered": 28743,
+    "total": 30480,
+    "pct": 94.3
+  },
+  "web": {
+    "covered": 4799,
+    "total": 4884,
+    "pct": 98.3
+  }
+}
