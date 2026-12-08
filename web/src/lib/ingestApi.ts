@@ -31,6 +31,17 @@ export interface AnalyzeOptions {
 }
 
 export async function analyzeIngest(opts: AnalyzeOptions): Promise<OntologyProposal> {
+  const res = await postAnalyze(opts, "");
+  return (await res.json()) as OntologyProposal;
+}
+
+/** The reading as a job to follow through `/jobs/:id`; the proposal is its result. */
+export async function startAnalyze(opts: AnalyzeOptions): Promise<{ job: number }> {
+  const res = await postAnalyze(opts, "?job=true");
+  return (await res.json()) as { job: number };
+}
+
+async function postAnalyze(opts: AnalyzeOptions, query: string): Promise<Response> {
   const form = new FormData();
   form.append("file", opts.file, opts.file.name);
   if (opts.provider) form.append("provider", opts.provider);
@@ -41,7 +52,7 @@ export async function analyzeIngest(opts: AnalyzeOptions): Promise<OntologyPropo
   const tok = apiToken();
   if (tok) headers["authorization"] = `Bearer ${tok}`;
 
-  const res = await fetchOrExplain(`${apiBase()}/ingest/analyze`, {
+  const res = await fetchOrExplain(`${apiBase()}/ingest/analyze${query}`, {
     method: "POST",
     body: form,
     headers,
@@ -62,7 +73,7 @@ export async function analyzeIngest(opts: AnalyzeOptions): Promise<OntologyPropo
       body,
     );
   }
-  return (await res.json()) as OntologyProposal;
+  return res;
 }
 
 export interface ApplyOptions {

@@ -398,3 +398,91 @@ async fn analyze_accepts_a_spreadsheet() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+/// `?job=true`: the reading runs as a job that reports each piece of the
+/// document, the proposal is its result, and a sheet it then creates is
+/// found by its words without a rebuild of the whole index.
+#[tokio::test]
+async fn analyze_as_a_job_reports_each_piece_and_ends_with_the_proposal() {
+    let state = make_state();
+    let app = build_router(state.clone());
+    let (ct, body) = multipart_body(
+        "contract.txt",
+        b"Acme Corp purchased widgets from Globex.\n",
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ingest/analyze?job=true")
+                .header("content-type", ct)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let started = read_body(resp.into_body()).await;
+    let id = started["job"].as_u64().expect("job id");
+
+    let mut job = Value::Null;
+    for _ in 0..200 {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/jobs/{id}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        job = read_body(resp.into_body()).await;
+        if job["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(job["status"], "done", "{job}");
+    assert_eq!(job["kind"], "analyze");
+    assert_eq!(job["label"], "contract.txt");
+    assert_eq!(job["progress"], 1);
+    assert_eq!(job["total"], 1);
+    assert_eq!(job["log"][0], "piece 1 / 1: 2 sheets, 1 links so far");
+    let proposal = &job["result"];
+    assert_eq!(proposal["concepts"].as_array().unwrap().len(), 2);
+    assert_eq!(proposal["source"]["name"], "contract.txt");
+    assert!(proposal["relations"][0]["conflict"].is_null());
+
+    // Apply one sheet: it is searchable at once, the rest of the index untouched.
+    let payload = json!({
+        "proposal": proposal,
+        "decisions": [{ "client_ref": proposal["concepts"][0]["client_ref"], "action": "create_new" }],
+    });
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ingest/apply")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report = read_body(resp.into_body()).await;
+    assert_eq!(report["created"], 1, "{report}");
+    let created = report["concepts"][0][1]["id"]
+        .as_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    let hits = state.index.rank(&ontology_index::RetrievalRequest {
+        query: "Acme".into(),
+        ..Default::default()
+    });
+    assert!(hits.iter().any(|h| h.id.0 == created), "{hits:?}");
+}

@@ -26,12 +26,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::{
-    extract::{Multipart, State},
-    Json,
+    extract::{Multipart, Query, State},
+    response::{IntoResponse, Response},
+    Extension, Json,
 };
 use ontology_graph::{
     Action, ActionId, Concept, ConceptId, Ontology, OntologyGraph, PropertyValue, Relation,
-    RelationId, Rule, RuleId, CONFIDENCE, LANG, ORIGIN, ORIGIN_MODEL, SOURCE_FILE,
+    RelationId, Rule, RuleId, CONFIDENCE, LANG, ORIGIN, ORIGIN_MODEL, RESERVED_PROPERTIES,
+    SOURCE_FILE,
 };
 
 /// A model's output is a guess: marked, with its confidence.
@@ -46,12 +48,24 @@ use ontology_io::{
     decode_to_utf8, detect_language, ApplyDecision, ApplyOutcome, ApplyReport, DecisionAction,
     OntologyProposal, ProposalSource,
 };
-use ontology_rag::{attach_conflicts, extract_proposal, LanguageModel};
+use ontology_rag::{attach_conflicts, extract_proposal_with, LanguageModel};
 use ontology_storage::LogRecord;
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::{ApiError, AppState};
+use crate::{ApiError, AppState, AuthContext};
+
+/// Job kind of a reading run with `?job=true`.
+pub const JOB_KIND: &str = "analyze";
+
+/// `POST /ingest/analyze?job=true`: the reading runs as a job (one piece
+/// of the document per model call, progress and a stop), the answer is
+/// `{"job": id}` and the proposal is the job's result.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct AnalyzeQuery {
+    #[serde(default)]
+    pub job: bool,
+}
 
 /// Form fields accepted by `POST /ingest/analyze`.
 ///
@@ -73,8 +87,10 @@ struct AnalyzeForm {
 /// LLM-generated proposal annotated with per-item conflict info.
 pub(crate) async fn analyze(
     State(s): State<AppState>,
+    Query(q): Query<AnalyzeQuery>,
+    ctx: Option<Extension<AuthContext>>,
     form: Multipart,
-) -> Result<Json<OntologyProposal>, ApiError> {
+) -> Result<Response, ApiError> {
     let form = read_analyze_form(form).await?;
     let bytes = form
         .bytes
@@ -124,28 +140,78 @@ pub(crate) async fn analyze(
 
     // 4. Extract — runs one or more LLM calls, depending on chunking.
     let schema = s.graph.ontology();
-    let mut proposal = extract_proposal(&*model, &decoded.text, language.as_ref(), &schema)
-        .await
-        .map_err(|e| match e {
-            ontology_rag::ExtractError::Llm(e) => ApiError::Llm(e.to_string()),
-            ontology_rag::ExtractError::Parse(msg) => {
-                ApiError::Unprocessable(format!("LLM returned unparseable JSON: {msg}"))
-            }
-        })?;
-
-    // 5. Decorate with provenance and conflicts.
-    proposal.source = Some(ProposalSource {
+    let source = ProposalSource {
         name: form.file_name.unwrap_or_else(|| "upload".into()),
         kind: String::new(),
         encoding: decoded.encoding.to_string(),
         had_bom: decoded.had_bom,
         provider: form.provider.unwrap_or_else(|| "default".into()),
         model: String::new(),
-    });
-    proposal.language = language;
-    attach_conflicts(&mut proposal, &s.graph);
+    };
+    let label = source.name.clone();
+    // 5. Decorate with provenance and conflicts.
+    let lang = language.clone();
+    let decorate = move |mut p: OntologyProposal, graph: &OntologyGraph| {
+        p.source = Some(source);
+        p.language = language;
+        attach_conflicts(&mut p, graph);
+        p
+    };
 
-    Ok(Json(proposal))
+    if q.job {
+        let by = ctx
+            .as_ref()
+            .map(|c| {
+                c.email
+                    .clone()
+                    .or_else(|| c.name.clone())
+                    .unwrap_or_else(|| c.subject.clone())
+            })
+            .unwrap_or_else(|| "anonymous".into());
+        let st = s.clone();
+        let text = decoded.text;
+        let id = s.jobs.start(JOB_KIND, &label, &by, move |h| async move {
+            let (p, c) = (h.clone(), h.clone());
+            let proposal = extract_proposal_with(
+                &*model,
+                &text,
+                lang.as_ref(),
+                &schema,
+                &|done, total, acc| {
+                    p.progress(done as u64, Some(total as u64));
+                    p.log(format!(
+                        "piece {done} / {total}: {} sheets, {} links so far",
+                        acc.concepts.len(),
+                        acc.relations.len()
+                    ));
+                },
+                &|| c.cancelled(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            serde_json::to_value(decorate(proposal, &st.graph)).map_err(|e| e.to_string())
+        });
+        return Ok(Json(serde_json::json!({ "job": id })).into_response());
+    }
+
+    let proposal = extract_proposal_with(
+        &*model,
+        &decoded.text,
+        lang.as_ref(),
+        &schema,
+        &|_, _, _| {},
+        &|| false,
+    )
+    .await
+    .map_err(|e| match e {
+        ontology_rag::ExtractError::Llm(e) => ApiError::Llm(e.to_string()),
+        ontology_rag::ExtractError::Parse(msg) => {
+            ApiError::Unprocessable(format!("LLM returned unparseable JSON: {msg}"))
+        }
+        ontology_rag::ExtractError::Cancelled => ApiError::BadRequest("cancelled".into()),
+    })?;
+
+    Ok(Json(decorate(proposal, &s.graph)).into_response())
 }
 
 /// Spreadsheets (`.xlsx`, `.xlsm`, `.xls`, `.ods`) become one text line per
@@ -290,6 +356,7 @@ pub(crate) async fn apply(
                     ct.client_ref.clone(),
                     ApplyOutcome::Created {
                         id: ct.name.clone(),
+                        dropped: vec![],
                     },
                 ));
             }
@@ -338,6 +405,7 @@ pub(crate) async fn apply(
                     rt.client_ref.clone(),
                     ApplyOutcome::Created {
                         id: rt.name.clone(),
+                        dropped: vec![],
                     },
                 ));
             }
@@ -375,6 +443,9 @@ pub(crate) async fn apply(
     }
 
     // ---- concepts ----
+    // Read after the types stage: a type this proposal created is closed too.
+    let onto = s.graph.ontology();
+    let mut touched: Vec<ConceptId> = Vec::new();
     for c in &proposal.concepts {
         let action = decide(&c.client_ref);
         if action == DecisionAction::Skip {
@@ -389,6 +460,23 @@ pub(crate) async fn apply(
         // Each arm returns the fully validated concept and whether it was a
         // merge; nothing has been applied yet.
         let existing_id = s.graph.find_by_name(&c.concept_type, &c.name);
+        // On a closed type, a property the model made up is left out by
+        // name rather than failing the sheet: its name and text are what
+        // a question needs.
+        let allowed = onto
+            .concept_type(&c.concept_type)
+            .ok()
+            .and_then(|ct| ct.properties.as_ref());
+        let keep = |k: &str| {
+            allowed.is_none_or(|a| a.iter().any(|x| x == k) || RESERVED_PROPERTIES.contains(&k))
+        };
+        let props: Vec<&(String, String)> = c.properties.iter().filter(|(k, _)| keep(k)).collect();
+        let dropped: Vec<String> = c
+            .properties
+            .iter()
+            .filter(|(k, _)| !keep(k))
+            .map(|(k, _)| k.clone())
+            .collect();
         let prepared: Result<(bool, Concept), ontology_graph::GraphError> =
             match (action, existing_id) {
                 (DecisionAction::Merge, Some(id)) => {
@@ -406,7 +494,7 @@ pub(crate) async fn apply(
                         } else {
                             Some(c.description.clone())
                         },
-                        properties: if c.properties.is_empty() {
+                        properties: if props.is_empty() {
                             None
                         } else {
                             let mut m = if fact {
@@ -414,7 +502,7 @@ pub(crate) async fn apply(
                             } else {
                                 Default::default()
                             };
-                            for (k, v) in &c.properties {
+                            for (k, v) in &props {
                                 if m.contains_key(k) {
                                     continue;
                                 }
@@ -454,7 +542,7 @@ pub(crate) async fn apply(
                     }
                     // Amounts and flags arrive as text from the model; type them
                     // so they sort and filter like the CSV/XLSX import does.
-                    for (k, v) in &c.properties {
+                    for (k, v) in &props {
                         concept
                             .properties
                             .insert(k.clone(), ontology_graph::PropertyValue::from_loose_text(v));
@@ -516,15 +604,18 @@ pub(crate) async fn apply(
                 };
                 concept_refs.insert(c.client_ref.clone(), id);
                 concept_refs.insert(format!("{}:{}", c.concept_type, c.name), id);
+                touched.push(id);
                 let outcome = if merged {
                     report.merged += 1;
                     ApplyOutcome::Merged {
                         id: id.0.to_string(),
+                        dropped,
                     }
                 } else {
                     report.created += 1;
                     ApplyOutcome::Created {
                         id: id.0.to_string(),
+                        dropped,
                     }
                 };
                 report.concepts.push((c.client_ref.clone(), outcome));
@@ -606,6 +697,7 @@ pub(crate) async fn apply(
                     r.client_ref.clone(),
                     ApplyOutcome::Created {
                         id: id.0.to_string(),
+                        dropped: vec![],
                     },
                 ));
             }
@@ -665,6 +757,7 @@ pub(crate) async fn apply(
                     r.client_ref.clone(),
                     ApplyOutcome::Created {
                         id: id.0.to_string(),
+                        dropped: vec![],
                     },
                 ));
             }
@@ -744,6 +837,7 @@ pub(crate) async fn apply(
                     a.client_ref.clone(),
                     ApplyOutcome::Created {
                         id: id.0.to_string(),
+                        dropped: vec![],
                     },
                 ));
             }
@@ -762,8 +856,13 @@ pub(crate) async fn apply(
         }
     }
 
-    // Refresh the hybrid index so search reflects new content immediately.
-    s.index.reindex_all();
+    // Only the sheets this apply wrote reach the index: a rebuild of the
+    // whole base took its full time on every document.
+    for id in touched {
+        if let Err(e) = s.index.index_concept(id) {
+            warn!(error=%e, id=%id.0, "index after apply");
+        }
+    }
 
     Ok(Json(report))
 }

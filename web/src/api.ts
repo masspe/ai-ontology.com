@@ -875,6 +875,7 @@ export interface Job {
 
 export const listJobs = (active = false) =>
   http<{ jobs: Job[] }>(`/jobs${active ? "?active=true" : ""}`);
+export const getJob = (id: number) => http<Job>(`/jobs/${id}`);
 export const cancelJob = (id: number) =>
   http<{ ok: boolean }>(`/jobs/${id}`, { method: "DELETE", headers: headers() });
 /** The finished jobs leave the list; the running ones stay. */

@@ -5,7 +5,9 @@
 //
 // Flow:
 //   1. Upload — pick a document + language hint.
-//   2. Analyze — call `/ingest/analyze`; show progress.
+//   2. Analyze — start `/ingest/analyze?job=true`, follow the job (one
+//      piece of the document per model call: progress, a stop, a time
+//      estimate) and take the proposal from its result.
 //   3. Review — walk every item (types → concepts → relations → rules
 //      → actions), edit fields inline, pick a per-item decision.
 //   4. Apply — POST proposal + decisions to `/ingest/apply`, render the
@@ -14,15 +16,17 @@
 // The proposal is held entirely in client state — the server is
 // stateless between analyze and apply. To survive a tab reload while
 // reviewing, every change is mirrored to `sessionStorage` under
-// `ingest.draft`.
+// `ingest.draft`; while reading, the job id is kept under `ingest.job`.
 
 import { t } from "../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import Card from "../components/Card";
+import ThinBar from "../components/ThinBar";
 // @ts-expect-error JSX module
 import { useToast } from "../components/Toast.jsx";
-import { analyzeIngest, applyIngest } from "../lib/ingestApi";
+import { cancelJob, getJob, type Job } from "../api";
+import { applyIngest, startAnalyze } from "../lib/ingestApi";
 import { prepareForIngest, terminateOcrWorker } from "../lib/extractText";import type {
   ApplyDecision,
   ApplyReport,
@@ -39,6 +43,40 @@ import {
 type Step = "upload" | "analyzing" | "review" | "applying" | "done" | "error";
 
 const STORAGE_KEY = "ingest.draft.v1";
+const JOB_KEY = "ingest.job.v1";
+const POLL_MS = 1000;
+
+function loadJob(): number | null {
+  try {
+    const raw = window.sessionStorage.getItem(JOB_KEY);
+    return raw ? Number(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveJob(id: number | null): void {
+  try {
+    if (id === null) window.sessionStorage.removeItem(JOB_KEY);
+    else window.sessionStorage.setItem(JOB_KEY, String(id));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Seconds left at the pace of the pieces read so far; null before the first. */
+export function remainingSeconds(startedAt: number, now: number, done: number, total: number): number | null {
+  if (done < 1 || total <= done) return null;
+  return Math.round(((now - startedAt) / done) * (total - done) / 1000);
+}
+
+/** The server's last log line, in the user's words. */
+function foundSoFar(job: Job): string | null {
+  const last = job.log[job.log.length - 1];
+  if (!last) return null;
+  const m = /(\d+) sheets, (\d+) links/.exec(last);
+  return m ? t("{n} fiches, {m} liens trouvés jusqu'ici", { n: Number(m[1]), m: Number(m[2]) }) : last;
+}
 
 interface DraftState {
   proposal: OntologyProposal;
@@ -83,16 +121,26 @@ export default function IngestWizard() {
   const [decisions, setDecisions] = useState<Record<string, DecisionAction>>({});
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<ApplyReport | null>(null);
+  const [job, setJob] = useState<Job | null>(null);
+  const startedAt = useRef(0);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
-  // Restore in-flight review on tab reload.
+  // Restore an in-flight review, or a reading still running, on tab reload.
   useEffect(() => {
     const draft = loadDraft();
     if (draft && draft.proposal) {
       setProposal(draft.proposal);
       setDecisions(draft.decisions);
       setStep("review");
+      return;
     }
+    const pending = loadJob();
+    if (pending !== null) {
+      setStep("analyzing");
+      startedAt.current = Date.now();
+      void readJob(pending);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // A document dropped on the Files page arrives here and is analysed at
@@ -124,25 +172,23 @@ export default function IngestWizard() {
     }
   }, [proposal, decisions, step]);
 
-  async function onAnalyze(picked: File | null = file) {
-    if (!picked) {
-      toast.info(t("Choisissez d'abord un document"));
-      return;
-    }
-    setStep("analyzing");
-    setError(null);
+  /** Follow the reading job to its end, then open the review on its result. */
+  async function readJob(id: number) {
     try {
-      const prepared = await prepareForIngest(picked, {
-        onProgress: (p) => {
-          setError(null);
-          toast.info(p.status);
-        },
-      });
-      const p = await analyzeIngest({
-        // The provider and model are the ones of Réglages: one place to set them.
-        file: prepared,
-        languageHint: languageHint.trim() || undefined,
-      });
+      let j: Job;
+      for (;;) {
+        j = await getJob(id);
+        setJob(j);
+        if (j.status !== "running") break;
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+      saveJob(null);
+      if (j.status === "cancelled") {
+        reset();
+        return;
+      }
+      if (j.status !== "done") throw new Error(j.message || t("Lecture interrompue"));
+      const p = j.result as OntologyProposal;
       // Seed per-item decisions from conflict heuristics.
       const seed: Record<string, DecisionAction> = {};
       for (const c of p.concept_types) seed[c.client_ref] = defaultDecisionFor(c.conflict);
@@ -155,9 +201,38 @@ export default function IngestWizard() {
       setDecisions(seed);
       setStep("review");
     } catch (e: unknown) {
+      saveJob(null);
       setError(e instanceof Error ? e.message : String(e));
       setStep("error");
     }
+  }
+
+  async function onAnalyze(picked: File | null = file) {
+    if (!picked) {
+      toast.info(t("Choisissez d'abord un document"));
+      return;
+    }
+    setStep("analyzing");
+    setError(null);
+    setJob(null);
+    let id: number;
+    try {
+      const prepared = await prepareForIngest(picked, {
+        onProgress: (p) => {
+          setError(null);
+          toast.info(p.status);
+        },
+      });
+      // The provider and model are the ones of Réglages: one place to set them.
+      id = (await startAnalyze({ file: prepared, languageHint: languageHint.trim() || undefined })).job;
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
+      setStep("error");
+      return;
+    }
+    saveJob(id);
+    startedAt.current = Date.now();
+    await readJob(id);
   }
 
   async function onApply() {
@@ -180,6 +255,8 @@ export default function IngestWizard() {
 
   function reset() {
     clearDraft();
+    saveJob(null);
+    setJob(null);
     setFile(null);
     setProposal(null);
     setDecisions({});
@@ -209,7 +286,28 @@ export default function IngestWizard() {
 
       {step === "analyzing" && (
         <Card>
-          <p>{file ? t("Lecture du document {name}… quelques secondes.", { name: file.name }) : t("Lecture du document… quelques secondes.")}</p>
+          <p>{file ? t("Lecture du document {name}…", { name: file.name }) : t("Lecture du document…")}</p>
+          {job && job.total ? (
+            <>
+              <ThinBar done={job.progress} total={job.total} label={t("Lecture : pièce {done} / {total}", { done: job.progress, total: job.total })} />
+              <p className="muted" data-testid="ingest-progress">
+                {t("Lecture : pièce {done} / {total}", { done: job.progress, total: job.total })}
+                {(() => {
+                  const s = remainingSeconds(startedAt.current, Date.now(), job.progress, job.total);
+                  if (s === null || s < 1) return null;
+                  return ` · ${s >= 90 ? t("environ {n} min restantes", { n: Math.round(s / 60) }) : t("environ {n} s restantes", { n: s })}`;
+                })()}
+                {foundSoFar(job) ? ` · ${foundSoFar(job)}` : ""}
+              </p>
+            </>
+          ) : (
+            <p className="muted">{t("Première pièce du document en lecture…")}</p>
+          )}
+          {job && (
+            <button onClick={() => void cancelJob(job.id)} style={{ marginTop: 8 }}>
+              {t("Arrêter")}
+            </button>
+          )}
         </Card>
       )}
 

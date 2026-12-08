@@ -704,9 +704,9 @@ async fn apply_skipped_types_leave_the_schema_alone() {
 
 /// A closed type (a declared property list) still takes the assistant's
 /// stamps — the document a sheet came from and its language — while a
-/// property the model made up is refused by name, not dropped.
+/// property the model made up is left out by name: the sheet is created.
 #[tokio::test]
-async fn apply_create_on_a_closed_type_keeps_the_stamps_and_names_a_stray_property() {
+async fn apply_create_on_a_closed_type_keeps_the_stamps_and_drops_a_stray_property() {
     let mut o = ontology();
     o.add_concept_type(ConceptType {
         name: "Closed".into(),
@@ -730,8 +730,8 @@ async fn apply_create_on_a_closed_type_keeps_the_stamps_and_names_a_stray_proper
     .await;
     assert_eq!(st, StatusCode::OK, "{proposal}");
     let report = apply(&app, proposal.clone(), accept_all(&proposal), false).await;
-    assert_eq!(report["created"], 1, "{report}");
-    assert_eq!(report["failed"], 1, "{report}");
+    assert_eq!(report["created"], 2, "{report}");
+    assert_eq!(report["failed"], 0, "{report}");
 
     let id = graph.find_by_name("Closed", "Acme").unwrap();
     let props = serde_json::to_value(&graph.get_concept(id).unwrap().properties).unwrap();
@@ -740,13 +740,19 @@ async fn apply_create_on_a_closed_type_keeps_the_stamps_and_names_a_stray_proper
     assert_eq!(props["origin"], "model");
     assert_eq!(props["code"], 7.0);
 
-    // The server renumbers client refs; find the refusal by its status.
+    // The server renumbers client refs; find the sheet by what it dropped.
     let concepts = report["concepts"].as_array().unwrap();
-    let failed = concepts
+    let beta = concepts
         .iter()
-        .find(|o| o[1]["status"] == "failed")
-        .unwrap()
-        .to_string();
-    assert!(failed.contains("`menu`"), "{failed}");
-    assert!(graph.find_by_name("Closed", "Beta").is_none());
+        .find(|o| o[1]["dropped"].is_array())
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(beta[1]["status"], "created");
+    assert_eq!(beta[1]["dropped"], serde_json::json!(["menu"]));
+    let acme_id = id.0.to_string();
+    let acme = concepts.iter().find(|o| o[1]["id"] == acme_id).unwrap();
+    assert!(acme[1]["dropped"].is_null(), "{acme}");
+    let beta_id = graph.find_by_name("Closed", "Beta").unwrap();
+    let props = serde_json::to_value(&graph.get_concept(beta_id).unwrap().properties).unwrap();
+    assert!(props["menu"].is_null(), "{props}");
+    assert_eq!(props["lang"], "fr");
 }

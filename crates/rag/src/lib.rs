@@ -25,7 +25,7 @@ pub mod pipeline;
 pub mod prompt;
 
 pub use embed::{input_chars, EmbedError, RemoteEmbedder, BATCH as EMBED_BATCH};
-pub use extract::{attach_conflicts, extract_proposal, ExtractError};
+pub use extract::{attach_conflicts, extract_proposal, extract_proposal_with, ExtractError};
 pub use model::{
     infomaniak_base_url, v1_api_url, AnthropicModel, EchoModel, LanguageModel, LlmError,
     LlmRequest, LlmResponse, LlmStream, Message, OpenAiModel, Role, StreamChunk, TokenUsage,

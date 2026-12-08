@@ -253,10 +253,10 @@ describe("ReviewPanel", () => {
 
 describe("ApplyReportView", () => {
   const report: ApplyReport = {
-    concept_types: [["ct1", { status: "created", id: "1" }]],
+    concept_types: [["ct1", { status: "created", id: "1", dropped: ["status"] }]],
     relation_types: [],
     concepts: [
-      ["c1", { status: "merged", id: "42" }],
+      ["c1", { status: "merged", id: "42", dropped: ["a", "b"] }],
       ["c2", { status: "skipped" }],
       ["c3", { status: "failed", error: "duplicate name" }],
     ],
@@ -283,6 +283,8 @@ describe("ApplyReportView", () => {
     expect(screen.queryByText(/^Règles/)).not.toBeInTheDocument();
     expect(screen.getByText("créé #1")).toBeInTheDocument();
     expect(screen.getByText("fusionné #42")).toBeInTheDocument();
+    expect(screen.getByText(/propriété ignorée : status/)).toBeInTheDocument();
+    expect(screen.getByText(/propriétés ignorées : a, b/)).toBeInTheDocument();
     expect(screen.getByText("ignoré")).toBeInTheDocument();
     expect(screen.getByText("duplicate name")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Importer un autre document" }));

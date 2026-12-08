@@ -120,8 +120,8 @@ export interface ApplyDecision {
 }
 
 export type ApplyOutcome =
-  | { status: "created"; id: string }
-  | { status: "merged"; id: string }
+  | { status: "created"; id: string; dropped?: string[] }
+  | { status: "merged"; id: string; dropped?: string[] }
   | { status: "skipped" }
   | { status: "failed"; error: string };
 

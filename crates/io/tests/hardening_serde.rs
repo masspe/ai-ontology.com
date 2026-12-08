@@ -307,7 +307,11 @@ fn decision_actions_and_apply_outcomes_use_snake_case_tags() {
     );
 
     assert_eq!(
-        serde_json::to_value(ApplyOutcome::Created { id: "7".into() }).unwrap(),
+        serde_json::to_value(ApplyOutcome::Created {
+            id: "7".into(),
+            dropped: vec![]
+        })
+        .unwrap(),
         json!({"status": "created", "id": "7"})
     );
     assert_eq!(

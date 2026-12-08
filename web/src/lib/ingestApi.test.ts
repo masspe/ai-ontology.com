@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
-import { analyzeIngest, applyIngest } from "./ingestApi";
+import { analyzeIngest, applyIngest, startAnalyze } from "./ingestApi";
 import type { OntologyProposal } from "./proposalTypes";
 
 const emptyProposal: OntologyProposal = {
@@ -196,5 +196,15 @@ describe("applyIngest", () => {
     const err = (await applyIngest({ proposal: emptyProposal, decisions: [] }).catch((e: unknown) => e)) as ApiError;
     expect(err.message).toBe("apply failed: 502 Bad Gateway");
     expect(err.body).toBeNull();
+  });
+});
+
+describe("startAnalyze", () => {
+  it("asks for the reading as a job and returns its id", async () => {
+    const fetchMock = stubFetch(new Response(JSON.stringify({ job: 7 }), { status: 200 }));
+    const out = await startAnalyze({ file: new File(["x"], "doc.txt"), languageHint: "fr" });
+    expect(out).toEqual({ job: 7 });
+    expect(fetchMock.mock.calls[0][0]).toBe("http://api.test/ingest/analyze?job=true");
+    expect((lastInit(fetchMock).body as FormData).get("language_hint")).toBe("fr");
   });
 });

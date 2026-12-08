@@ -178,7 +178,7 @@ by the binary at `/docs` (Swagger UI) and `/openapi.json`.
 | `POST` | `/concepts`, `/relations`, `/upload` | Create a sheet or a link; import a file (multipart: Word and Excel are flattened by the server; for a PDF, an API client sends the extracted text). |
 | `POST` | `/retrieve`, `/ask`, `/ask/stream` | Ranked sheets and subgraph for a question; the answer with citations; the same streamed. |
 | `GET` / `PUT` | `/ontology` | Read or replace the data model. |
-| `POST` | `/ontology/generate`, `/ingest/analyze`, `/ingest/apply` | Draft a model from a description; propose sheets and links for a file; write the reviewed proposal. |
+| `POST` | `/ontology/generate`, `/ingest/analyze`, `/ingest/apply` | Draft a model from a description; propose sheets and links for a file (`?job=true`: as a job with progress per piece of the document, the proposal is its result); write the reviewed proposal. |
 | `GET` / `POST` | `/rules`, `/actions`, `/queries`, `/files`, `/settings` | Rules, actions, saved questions, imported files, provider settings. |
 | `POST` | `/backup`, `/compact` | Incremental backup to the configured directory; rewrite the store from the live graph. |
 | `*` | `/auth/*`, `/audit`, `/metrics`, `/healthz`, `/readyz`, `/stats` | Accounts and keys, audit log, Prometheus metrics, probes. |

@@ -54,6 +54,8 @@ pub enum ExtractError {
     Llm(#[from] LlmError),
     #[error("parse: {0}")]
     Parse(String),
+    #[error("cancelled")]
+    Cancelled,
 }
 
 /// Extract a reviewable proposal from `text`, using the live `schema` as
@@ -68,6 +70,20 @@ pub async fn extract_proposal(
     text: &str,
     language: Option<&LangTag>,
     schema: &Ontology,
+) -> Result<OntologyProposal, ExtractError> {
+    extract_proposal_with(model, text, language, schema, &|_, _, _| {}, &|| false).await
+}
+
+/// [`extract_proposal`] reporting after each model call: pieces done, pieces
+/// in all (grows when an answer was cut off and its piece split), and what
+/// was found so far; `cancelled` is read before each call.
+pub async fn extract_proposal_with(
+    model: &dyn LanguageModel,
+    text: &str,
+    language: Option<&LangTag>,
+    schema: &Ontology,
+    on_piece: &(dyn Fn(usize, usize, &OntologyProposal) + Sync),
+    cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<OntologyProposal, ExtractError> {
     let budget = if looks_line_structured(text) {
         LINE_CHUNK_BUDGET_CHARS
@@ -96,6 +112,9 @@ pub async fn extract_proposal(
             return Err(ExtractError::Parse(format!(
                 "gave up after {MAX_PIECES} LLM calls: answers keep getting truncated"
             )));
+        }
+        if cancelled() {
+            return Err(ExtractError::Cancelled);
         }
         let resp = call_llm(model, &schema_block, &lang_hint, &piece, idx, total).await?;
         let truncated_by_model = matches!(
@@ -132,6 +151,7 @@ pub async fn extract_proposal(
             }
         }
         idx += 1;
+        on_piece(idx, idx + pending.len(), &accumulator);
     }
 
     Ok(accumulator)
@@ -949,6 +969,30 @@ mod tests {
         assert_eq!(p.concept_types.len(), 1);
         assert_eq!(p.concepts.len(), 2);
         assert_eq!(p.relations.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn reports_each_piece_and_stops_when_cancelled() {
+        let model = CannedModel(CANNED);
+        let schema = Ontology::default();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let p = extract_proposal_with(
+            &model,
+            "some doc",
+            None,
+            &schema,
+            &|done, total, acc| seen.lock().unwrap().push((done, total, acc.concepts.len())),
+            &|| false,
+        )
+        .await
+        .expect("extract");
+        assert_eq!(p.concepts.len(), 2);
+        assert_eq!(*seen.lock().unwrap(), vec![(1, 1, 2)]);
+
+        let err = extract_proposal_with(&model, "some doc", None, &schema, &|_, _, _| {}, &|| true)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExtractError::Cancelled), "{err}");
     }
 
     #[tokio::test]

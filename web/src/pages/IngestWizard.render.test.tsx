@@ -6,7 +6,7 @@
 // step, and the sessionStorage draft.
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
-import IngestWizard from "./IngestWizard";
+import IngestWizard, { remainingSeconds } from "./IngestWizard";
 import { flushPromises, makeFile, renderPage, screen, within } from "../test/render";
 import type { ApplyReport, OntologyProposal } from "../lib/proposalTypes";
 import type { ReviewPanelProps } from "../components/IngestReview";
@@ -89,6 +89,17 @@ const report: ApplyReport = {
   failed: 0,
 };
 
+/** A job of the reading, as `/jobs/:id` answers it. */
+function jobJson(status: "running" | "done" | "failed" | "cancelled", extra: Record<string, unknown> = {}) {
+  return json({ id: 5, kind: "analyze", label: "doc.txt", status, created_at: "", progress: 0, message: "", log: [], by: "", ...extra });
+}
+/** The reading started as job 5 and already finished with `result`. */
+function readingDone(result: unknown): Record<string, Route> {
+  return {
+    "/ingest/analyze?job=true": () => json({ job: 5 }),
+    "/jobs/5": () => jobJson("done", { progress: 1, total: 1, result }),
+  };
+}
 /** Route the stubbed `fetch` by URL suffix. Unknown URLs stay rejected. */
 type Route = (init: RequestInit | undefined) => Response | Promise<Response>;
 function routeFetch(routes: Record<string, Route>): Mock {
@@ -159,21 +170,24 @@ describe("IngestWizard — upload step", () => {
 
 describe("IngestWizard — analyze", () => {
   it("prepares the file, posts it with the options and seeds the review decisions", async () => {
-    const analyze = deferred();
-    const fetchMock = routeFetch({ "/ingest/analyze": analyze.route });
+    const reading = deferred();
+    const fetchMock = routeFetch({ "/ingest/analyze?job=true": () => json({ job: 5 }), "/jobs/5": reading.route });
     const { user } = renderPage(<IngestWizard />);
     await user.type(screen.getByPlaceholderText(/détection automatique/), "fr");
 
     const file = makeFile("doc.txt", "Some contract text.");
     await pickAndAnalyze(user, file);
-    expect(await screen.findByText(/Lecture du document/)).toBeInTheDocument();
-    analyze.release(json(proposal));
+    expect(await screen.findByText(/Lecture du document doc\.txt/)).toBeInTheDocument();
+    expect(screen.getByText(/Première pièce du document/)).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("ingest.job.v1")).toBe("5");
+    reading.release(jobJson("done", { progress: 1, total: 1, result: proposal }));
 
     expect(await screen.findByText("Nouveaux types de fiche (1)")).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("ingest.job.v1")).toBeNull();
     expect(mockedPrepare).toHaveBeenCalledWith(file, expect.objectContaining({ onProgress: expect.any(Function) }));
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toMatch(/\/ingest\/analyze$/);
+    expect(url).toMatch(/\/ingest\/analyze\?job=true$/);
     expect(init.method).toBe("POST");
     const form = init.body as FormData;
     expect((form.get("file") as File).name).toBe("doc.txt");
@@ -201,7 +215,7 @@ describe("IngestWizard — analyze", () => {
       if (file.name.endsWith(".pdf")) return Promise.resolve(makeFile("scan.txt", "[source: scan.pdf]\nocr text"));
       return Promise.resolve(file);
     });
-    const fetchMock = routeFetch({ "/ingest/analyze": () => json(proposal) });
+    const fetchMock = routeFetch(readingDone(proposal));
     const { user } = renderPage(<IngestWizard />);
     await pickAndAnalyze(user, makeFile(name, "payload", type));
     await screen.findByText("Fiches (2)");
@@ -214,7 +228,7 @@ describe("IngestWizard — analyze", () => {
 
   it("shows the server's 422 detail and lets the user start over", async () => {
     routeFetch({
-      "/ingest/analyze": () =>
+      "/ingest/analyze?job=true": () =>
         new Response("no text could be extracted", { status: 422, statusText: "Unprocessable Entity" }),
     });
     const { user } = renderPage(<IngestWizard />);
@@ -247,7 +261,7 @@ describe("IngestWizard — analyze", () => {
 
 describe("IngestWizard — review and apply", () => {
   async function reachReview(routes: Record<string, Route> = {}) {
-    const fetchMock = routeFetch({ "/ingest/analyze": () => json(proposal), ...routes });
+    const fetchMock = routeFetch({ ...readingDone(proposal), ...routes });
     const page = renderPage(<IngestWizard />);
     await pickAndAnalyze(page.user, makeFile("doc.txt", "text"));
     await screen.findByText("Fiches (2)");
@@ -356,22 +370,72 @@ describe("IngestWizard — draft persistence", () => {
 describe("IngestWizard — handed a document by the Files page", () => {
   it("analyses it at once, then words what was found above the review", async () => {
     mockedPrepare.mockResolvedValue(makeFile("contrat.pdf", "texte"));
-    const fetchMock = routeFetch({ "/ingest/analyze": () => json({ ...proposal, source: { name: "contrat.pdf" } }) });
+    const fetchMock = routeFetch(readingDone({ ...proposal, source: { name: "contrat.pdf" } }));
     renderPage(<IngestWizard />, { route: "/ingest", state: { file: makeFile("contrat.pdf", "x") } });
     expect(await screen.findByTestId("ingest-summary")).toHaveTextContent(
       /1 Contract, 1 Clause et 1 lien\(s\) trouvés dans contrat\.pdf\. Vérifiez, corrigez si besoin, puis ajoutez\./,
     );
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // One start, one poll.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("does not analyse it twice, and says so when a review is already pending", async () => {
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ proposal, decisions: {} }));
-    const fetchMock = routeFetch({ "/ingest/analyze": () => json(proposal) });
+    const fetchMock = routeFetch(readingDone(proposal));
     const { rerender } = renderPage(<IngestWizard />, { route: "/ingest", state: { file: makeFile("contrat.pdf", "x") } });
     expect(await screen.findByText(/Relecture en cours : terminez-la/)).toBeInTheDocument();
     rerender(<IngestWizard />);
     await flushPromises();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mockedPrepare).not.toHaveBeenCalled();
+  });
+
+  it("shows the pieces read, what was found so far, and stops the reading on demand", async () => {
+    let polls = 0;
+    const cancel = vi.fn(() => json({}));
+    routeFetch({
+      "/ingest/analyze?job=true": () => json({ job: 5 }),
+      "/jobs/5": (init) => {
+        if (init?.method === "DELETE") return cancel();
+        polls += 1;
+        return polls === 1
+          ? jobJson("running", { progress: 1, total: 3, log: ["piece 1 / 3: 12 sheets, 4 links so far"] })
+          : jobJson("cancelled");
+      },
+    });
+    const { user } = renderPage(<IngestWizard />);
+    await pickAndAnalyze(user, makeFile("doc.txt", "text"));
+    const line = await screen.findByTestId("ingest-progress");
+    expect(line).toHaveTextContent("Lecture : pièce 1 / 3 · 12 fiches, 4 liens trouvés jusqu'ici");
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Arrêter" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    // The next poll sees it cancelled: back to the upload step, nothing kept.
+    expect(await screen.findByRole("button", { name: "Analyser le document" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("ingest.job.v1")).toBeNull();
+  });
+
+  it("estimates the time left from the pieces read so far", () => {
+    expect(remainingSeconds(0, 30_000, 0, 3)).toBeNull();
+    expect(remainingSeconds(0, 30_000, 1, 3)).toBe(60);
+    expect(remainingSeconds(0, 30_000, 3, 3)).toBeNull();
+  });
+
+  it("comes back to a reading still running after a reload, and shows a failed one", async () => {
+    window.sessionStorage.setItem("ingest.job.v1", "5");
+    routeFetch({ "/jobs/5": () => jobJson("done", { progress: 2, total: 2, result: proposal }) });
+    const { unmount } = renderPage(<IngestWizard />);
+    expect(await screen.findByText("Fiches (2)")).toBeInTheDocument();
+    unmount();
+
+    window.sessionStorage.clear();
+    routeFetch({
+      "/ingest/analyze?job=true": () => json({ job: 5 }),
+      "/jobs/5": () => jobJson("failed", { message: "llm: boom" }),
+    });
+    const { user } = renderPage(<IngestWizard />);
+    await pickAndAnalyze(user, makeFile("doc.txt", "text"));
+    expect(await screen.findByText("llm: boom")).toBeInTheDocument();
+    expect(window.sessionStorage.getItem("ingest.job.v1")).toBeNull();
   });
 });

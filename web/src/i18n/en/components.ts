@@ -88,6 +88,8 @@ export const components: Record<string, string> = {
   "ignoré": "skipped",
   "fusionné": "merged",
   "créé": "created",
+  "propriété ignorée : {names}": "property left out: {names}",
+  "propriétés ignorées : {names}": "properties left out: {names}",
   "{n} fiche(s) de ce type : supprimez-les ou changez leur type d'abord": "{n} sheet(s) of this type: delete them or change their type first",
   "utilisé par le(s) type(s) de lien : {list}": "used by link type(s): {list}",
   "parent de : {list}": "parent of: {list}",

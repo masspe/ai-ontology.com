@@ -684,6 +684,9 @@ const SPEC_JSON: &str = r##"{
                 "post": {
                     "summary": "LLM-analyze an uploaded document into an ontology proposal (nothing is written)",
                     "tags": ["ingest"],
+                    "parameters": [
+                        { "name": "job", "in": "query", "schema": { "type": "boolean" }, "description": "true: the reading runs as a job (kind `analyze`, progress = pieces of the document, cancellable through /jobs); the answer is {job: id} and the proposal is the job's result" }
+                    ],
                     "requestBody": {
                         "required": true,
                         "content": {

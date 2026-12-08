@@ -232,10 +232,21 @@ pub struct ApplyDecision {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "status")]
 pub enum ApplyOutcome {
-    Created { id: String },
-    Merged { id: String },
+    Created {
+        id: String,
+        /// Properties the model made up on a closed type, left out by name.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
+    },
+    Merged {
+        id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
+    },
     Skipped,
-    Failed { error: String },
+    Failed {
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -444,9 +444,19 @@ function OutcomeList({ title, rows }: { title: string; rows: [string, ApplyOutco
                 ) : outcome.status === "skipped" ? (
                   <span style={{ color: "#94a3b8" }}>{t("ignoré")}</span>
                 ) : (
-                  <span style={{ color: outcome.status === "merged" ? "#2563eb" : "#16a34a" }}>
-                    {outcome.status === "merged" ? t("fusionné") : t("créé")} #{outcome.id}
-                  </span>
+                  <>
+                    <span style={{ color: outcome.status === "merged" ? "#2563eb" : "#16a34a" }}>
+                      {outcome.status === "merged" ? t("fusionné") : t("créé")} #{outcome.id}
+                    </span>
+                    {outcome.dropped && outcome.dropped.length > 0 && (
+                      <span style={{ color: "#64748b" }}>
+                        {" · "}
+                        {outcome.dropped.length > 1
+                          ? t("propriétés ignorées : {names}", { names: outcome.dropped.join(", ") })
+                          : t("propriété ignorée : {names}", { names: outcome.dropped[0]! })}
+                      </span>
+                    )}
+                  </>
                 )}
               </td>
             </tr>
