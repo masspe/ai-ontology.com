@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Importer › Documents no longer asks for a provider and a model: the document is read with the ones set in Réglages, the single place to choose them. The language hint stays.
+- Réglages › Vecteurs de recherche: the embedding model is a list of the models the provider serves (OpenAI: text-embedding-3-small, text-embedding-3-large; Infomaniak: bge_multilingual_gemma2, mini_lm_l12_v2), the first preselected when a provider is chosen; a model set by hand through the API stays selectable.
+
 ### Fixed
 - Importer › Documents: a sheet the assistant created on a closed type (one with a declared property list, as every type of the software model is) was refused with « property `source_file` is not allowed » and never reached the data, whatever the review said; the document and language stamps are reserved like `origin`. A property the model made up on such a type still fails that sheet, by name.
 - Importer › Code d'un logiciel: the progress counted the index rebuild outside its total (« étape 6 / 5 ») and the finished job kept the last log line as its state; the rebuild is now the last step, a finished import says « Terminé » with the totals over its steps, the steps are named (Références croisées, Schéma <base>, Sources, Aide), and an import where no help page found its sheet says so. The document key starts filled with the usual pattern, and a page the key does not match is keyed by its file name, as without a key.

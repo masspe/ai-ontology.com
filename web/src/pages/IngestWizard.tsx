@@ -4,7 +4,7 @@
 // LLM-assisted ingest wizard.
 //
 // Flow:
-//   1. Upload — pick a document + provider/model/language hint.
+//   1. Upload — pick a document + language hint.
 //   2. Analyze — call `/ingest/analyze`; show progress.
 //   3. Review — walk every item (types → concepts → relations → rules
 //      → actions), edit fields inline, pick a per-item decision.
@@ -22,7 +22,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import Card from "../components/Card";
 // @ts-expect-error JSX module
 import { useToast } from "../components/Toast.jsx";
-import { getSettings } from "../api";
 import { analyzeIngest, applyIngest } from "../lib/ingestApi";
 import { prepareForIngest, terminateOcrWorker } from "../lib/extractText";import type {
   ApplyDecision,
@@ -79,33 +78,6 @@ export default function IngestWizard() {
   const toast = useToast();
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<File | null>(null);
-  // "default" routes to whatever the server has applied, so it is both the
-  // initial value and a valid final one. The effect below only makes the
-  // active provider *visible* in the selector.
-  const [provider, setProvider] = useState<"default" | "openai" | "anthropic" | "infomaniak">(
-    "default",
-  );
-  const [providerTouched, setProviderTouched] = useState(false);
-
-  // Reflect the provider configured in Settings, which is the single source of
-  // truth. Skipped once the user has picked one here, so a slow response never
-  // overwrites a deliberate choice.
-  useEffect(() => {
-    let cancelled = false;
-    getSettings()
-      .then((s) => {
-        if (cancelled || providerTouched) return;
-        const p = s.llm.active_provider;
-        if (p === "openai" || p === "anthropic" || p === "infomaniak") setProvider(p);
-      })
-      .catch(() => {
-        /* selector stays on "default" — the server decides anyway */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [providerTouched]);
-  const [modelName, setModelName] = useState("");
   const [languageHint, setLanguageHint] = useState("");
   const [proposal, setProposal] = useState<OntologyProposal | null>(null);
   const [decisions, setDecisions] = useState<Record<string, DecisionAction>>({});
@@ -167,9 +139,8 @@ export default function IngestWizard() {
         },
       });
       const p = await analyzeIngest({
+        // The provider and model are the ones of Réglages: one place to set them.
         file: prepared,
-        provider,
-        model: modelName.trim() || undefined,
         languageHint: languageHint.trim() || undefined,
       });
       // Seed per-item decisions from conflict heuristics.
@@ -230,13 +201,6 @@ export default function IngestWizard() {
           file={file}
           onFile={setFile}
           fileInput={fileInput}
-          provider={provider}
-          onProvider={(p) => {
-            setProviderTouched(true);
-            setProvider(p);
-          }}
-          model={modelName}
-          onModel={setModelName}
           languageHint={languageHint}
           onLanguageHint={setLanguageHint}
           onAnalyze={() => void onAnalyze()}
@@ -336,10 +300,6 @@ function UploadStep(props: {
   file: File | null;
   onFile: (f: File | null) => void;
   fileInput: React.RefObject<HTMLInputElement>;
-  provider: "default" | "openai" | "anthropic" | "infomaniak";
-  onProvider: (v: "default" | "openai" | "anthropic" | "infomaniak") => void;
-  model: string;
-  onModel: (v: string) => void;
   languageHint: string;
   onLanguageHint: (v: string) => void;
   onAnalyze: () => void;
@@ -358,31 +318,6 @@ function UploadStep(props: {
         </label>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span style={{ fontSize: 12, color: "#475569" }}>{t("Fournisseur d'IA")}</span>
-            <select
-              value={props.provider}
-              onChange={(e) =>
-                props.onProvider(
-                  e.target.value as "default" | "openai" | "anthropic" | "infomaniak",
-                )
-              }
-            >
-              <option value="default">{t("Par défaut (configuré sur le serveur)")}</option>
-              <option value="openai">OpenAI</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="infomaniak">{t("Infomaniak AI (cloud suisse)")}</option>
-            </select>
-          </label>
-          <label style={{ display: "grid", gap: 4 }}>
-            <span style={{ fontSize: 12, color: "#475569" }}>{t("Modèle (facultatif)")}</span>
-            <input
-              type="text"
-              placeholder="gpt-4o-mini / claude-3-7-sonnet-latest"
-              value={props.model}
-              onChange={(e) => props.onModel(e.target.value)}
-            />
-          </label>
           <label style={{ display: "grid", gap: 4 }}>
             <span style={{ fontSize: 12, color: "#475569" }}>{t("Langue du document (ISO-639-1)")}</span>
             <input

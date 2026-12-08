@@ -651,29 +651,41 @@ describe("OCR card", () => {
 });
 
 describe("LLM card — retrieval vectors", () => {
-  it("asks for a model once a provider is chosen and writes both with the configuration", async () => {
+  it("lists the provider's models once a provider is chosen, preselects the first and writes both", async () => {
     const { user } = renderPage(<Settings />);
     const card = await llmCard();
-    expect(card.queryByPlaceholderText("text-embedding-3-small")).toBeNull();
+    expect(card.queryByLabelText(/Modèle d'embeddings/)).toBeNull();
     await user.selectOptions(card.getByLabelText(/Vecteurs de recherche/), "openai");
-    await user.type(card.getByPlaceholderText("text-embedding-3-small"), "text-embedding-3-small");
+    const model = card.getByLabelText(/Modèle d'embeddings/);
+    expect(model).toHaveValue("text-embedding-3-small");
+    await user.selectOptions(model, "text-embedding-3-large");
     await user.click(card.getByRole("button", { name: /Appliquer/ }));
     await waitFor(() =>
       expect(mocked.patchSettings).toHaveBeenCalledWith(
         expect.objectContaining({
-          llm: expect.objectContaining({ embedding_provider: "openai", embedding_model: "text-embedding-3-small" }),
+          llm: expect.objectContaining({ embedding_provider: "openai", embedding_model: "text-embedding-3-large" }),
         })
       )
     );
+  });
+
+  it("keeps a model set by hand selectable, before the known ones", async () => {
+    serve(makeSettings({ embedding_provider: "infomaniak", embedding_model: "bge-m3" }));
+    renderPage(<Settings />);
+    const card = await llmCard();
+    const model = card.getByLabelText(/Modèle d'embeddings/);
+    expect(model).toHaveValue("bge-m3");
+    const names = Array.from((model as HTMLSelectElement).options).map((o) => o.value);
+    expect(names).toEqual(["bge-m3", "bge_multilingual_gemma2", "mini_lm_l12_v2"]);
   });
 
   it("sends an empty model when the built-in vectors are chosen again", async () => {
     serve(makeSettings({ embedding_provider: "infomaniak", embedding_model: "bge-m3" }));
     const { user } = renderPage(<Settings />);
     const card = await llmCard();
-    expect(card.getByPlaceholderText("bge-m3")).toHaveValue("bge-m3");
+    expect(card.getByLabelText(/Modèle d'embeddings/)).toHaveValue("bge-m3");
     await user.selectOptions(card.getByLabelText(/Vecteurs de recherche/), "none");
-    expect(card.queryByPlaceholderText("bge-m3")).toBeNull();
+    expect(card.queryByLabelText(/Modèle d'embeddings/)).toBeNull();
     await user.click(card.getByRole("button", { name: /Appliquer/ }));
     await waitFor(() =>
       expect(mocked.patchSettings).toHaveBeenCalledWith(

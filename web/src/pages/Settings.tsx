@@ -39,6 +39,12 @@ interface TestResult { ok: boolean; message: string; }
 
 type SettingsTab = "general" | "diagnostics" | "feedback";
 
+/** Embedding models each provider serves, first one preselected. */
+const EMBEDDING_MODELS: Record<string, string[]> = {
+  openai: ["text-embedding-3-small", "text-embedding-3-large"],
+  infomaniak: ["bge_multilingual_gemma2", "mini_lm_l12_v2"],
+};
+
 export default function Settings() {
   const [tab, setTab] = useState<SettingsTab>("general");
   const [s, setS] = useState<ServerSettings | null>(null);
@@ -873,6 +879,12 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
   const [temperature, setTemperature] = useState<number>(llm.temperature);
   const [maxTokens, setMaxTokens] = useState<number>(llm.max_tokens);
   const [embeddingProvider, setEmbeddingProvider] = useState<string>(llm.embedding_provider ?? "none");
+  // A model the provider serves on its embeddings endpoint; a value set by hand
+  // (the API, an older version) stays selectable.
+  const embeddingChoices = (p: string, current: string) => {
+    const known = EMBEDDING_MODELS[p] ?? [];
+    return current && !known.includes(current) ? [current, ...known] : known;
+  };
   const [embeddingModel, setEmbeddingModel] = useState<string>(llm.embedding_model ?? "");
   const [busy, setBusy] = useState<null | "save" | "test" | "models" | "detect">(null);
   const [msg, setMsg] = useState<LlmFeedback | null>(null);
@@ -1285,7 +1297,13 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
       <div className="grid grid-2" style={{ gap: 16, marginTop: 16 }}>
         <label className="field">
           <span>{t("Vecteurs de recherche")}</span>
-          <select value={embeddingProvider} onChange={(e) => setEmbeddingProvider(e.target.value)}>
+          <select
+            value={embeddingProvider}
+            onChange={(e) => {
+              setEmbeddingProvider(e.target.value);
+              setEmbeddingModel(EMBEDDING_MODELS[e.target.value]?.[0] ?? "");
+            }}
+          >
             <option value="none">{t("Intégrés (sans réseau, pas de sens)")}</option>
             <option value="openai">OpenAI</option>
             <option value="infomaniak">Infomaniak</option>
@@ -1297,11 +1315,13 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
         {embeddingProvider !== "none" && (
           <label className="field">
             <span>{t("Modèle d'embeddings")}</span>
-            <input
-              value={embeddingModel}
-              placeholder={embeddingProvider === "openai" ? "text-embedding-3-small" : "bge-m3"}
-              onChange={(e) => setEmbeddingModel(e.target.value)}
-            />
+            <select value={embeddingModel} onChange={(e) => setEmbeddingModel(e.target.value)}>
+              {embeddingChoices(embeddingProvider, embeddingModel).map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </label>
         )}
       </div>

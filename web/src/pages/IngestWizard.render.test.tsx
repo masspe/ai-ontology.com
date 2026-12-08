@@ -1,22 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Mediasoft-Commercial
 // Copyright (C) 2026 Mediasoft & Cie S.A.
 //
-// Rendering tests of the LLM-assisted ingest wizard: upload step (provider
-// mirrored from Settings), analyze (through the mocked extractor and the
+// Rendering tests of the LLM-assisted ingest wizard: upload step, analyze (through the mocked extractor and the
 // real `ingestApi` client on a stubbed `fetch`), review, apply, the error
 // step, and the sessionStorage draft.
 
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import IngestWizard from "./IngestWizard";
-import { flushPromises, makeFile, renderPage, screen, waitFor, within } from "../test/render";
-import type { Settings } from "../api";
+import { flushPromises, makeFile, renderPage, screen, within } from "../test/render";
 import type { ApplyReport, OntologyProposal } from "../lib/proposalTypes";
 import type { ReviewPanelProps } from "../components/IngestReview";
 
-vi.mock("../api", async () => {
-  const actual = await vi.importActual<typeof import("../api")>("../api");
-  return { ...actual, getSettings: vi.fn() };
-});
 // pdfjs / tesseract / jszip have their own tests: the extractor is a stub
 // that records its input and can hand back a synthesized text file.
 vi.mock("../lib/extractText", () => ({
@@ -42,18 +36,12 @@ vi.mock("../components/IngestReview", async () => {
   };
 });
 
-import * as api from "../api";
 import * as extract from "../lib/extractText";
 
-const mockedSettings = api.getSettings as unknown as Mock;
 const mockedPrepare = extract.prepareForIngest as unknown as Mock;
 const mockedTerminate = extract.terminateOcrWorker as unknown as Mock;
 
 const STORAGE_KEY = "ingest.draft.v1";
-
-function settingsWith(provider: string): Settings {
-  return { llm: { active_provider: provider } } as unknown as Settings;
-}
 
 const proposal: OntologyProposal = {
   source: { name: "doc.txt", encoding: "utf-8" },
@@ -138,7 +126,6 @@ async function pickAndAnalyze(user: ReturnType<typeof renderPage>["user"], file:
 }
 
 beforeEach(() => {
-  mockedSettings.mockResolvedValue(settingsWith("openai"));
   // The real extractor reports progress; the wizard turns each step into a
   // toast (`toast.info`), so the mock reports one step too.
   mockedPrepare.mockImplementation(
@@ -154,35 +141,12 @@ afterEach(() => {
 });
 
 describe("IngestWizard — upload step", () => {
-  it("mirrors the provider configured in Settings", async () => {
+  it("asks for the document and its language only — the provider and model are those of Réglages", async () => {
     renderPage(<IngestWizard />);
     expect(screen.getByRole("heading", { name: "Importer un document" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("combobox")).toHaveValue("openai"));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByPlaceholderText(/gpt-4o-mini/)).toBeNull();
     expect(screen.getByRole("button", { name: "Analyser le document" })).toBeDisabled();
-  });
-
-  it("stays on the server default when Settings are unreachable", async () => {
-    mockedSettings.mockRejectedValue(new Error("offline"));
-    renderPage(<IngestWizard />);
-    await flushPromises();
-    expect(screen.getByRole("combobox")).toHaveValue("default");
-  });
-
-  it("never overwrites a provider the user picked, even if Settings answer later", async () => {
-    let resolve!: (s: Settings) => void;
-    mockedSettings.mockReturnValue(new Promise<Settings>((r) => (resolve = r)));
-    const { user } = renderPage(<IngestWizard />);
-    await user.selectOptions(screen.getByRole("combobox"), "anthropic");
-    resolve(settingsWith("openai"));
-    await flushPromises();
-    expect(screen.getByRole("combobox")).toHaveValue("anthropic");
-  });
-
-  it("ignores an unknown provider coming from Settings", async () => {
-    mockedSettings.mockResolvedValue(settingsWith("mystery"));
-    renderPage(<IngestWizard />);
-    await flushPromises();
-    expect(screen.getByRole("combobox")).toHaveValue("default");
   });
 
   it("releases the OCR worker on unmount", async () => {
@@ -198,8 +162,6 @@ describe("IngestWizard — analyze", () => {
     const analyze = deferred();
     const fetchMock = routeFetch({ "/ingest/analyze": analyze.route });
     const { user } = renderPage(<IngestWizard />);
-    await waitFor(() => expect(screen.getByRole("combobox")).toHaveValue("openai"));
-    await user.type(screen.getByPlaceholderText(/gpt-4o-mini/), "  gpt-4o-mini ");
     await user.type(screen.getByPlaceholderText(/détection automatique/), "fr");
 
     const file = makeFile("doc.txt", "Some contract text.");
@@ -215,8 +177,9 @@ describe("IngestWizard — analyze", () => {
     expect(init.method).toBe("POST");
     const form = init.body as FormData;
     expect((form.get("file") as File).name).toBe("doc.txt");
-    expect(form.get("provider")).toBe("openai");
-    expect(form.get("model")).toBe("gpt-4o-mini");
+    // No provider or model override: the server uses the ones of Réglages.
+    expect(form.get("provider")).toBeNull();
+    expect(form.get("model")).toBeNull();
     expect(form.get("language_hint")).toBe("fr");
 
     // exists → merge, type_mismatch → create_new, dangling_ref → skip, none → create_new.
