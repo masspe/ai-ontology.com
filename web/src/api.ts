@@ -1183,6 +1183,36 @@ export const testLlm = (ov: LlmOverrides = {}) =>
     body: JSON.stringify(ov),
   });
 
+/** The vector half of the search: the embedder in use, the sheets with a vector. */
+export interface VectorsStatus {
+  provider: string;
+  model: string;
+  /** `hash-<dim>` for the built-in vectors, `<model>@<base url>` for a provider's. */
+  embedder: string;
+  dim: number;
+  sheets: number;
+  embedded: number;
+  /** The rebuild running, if one is. */
+  job: number | null;
+}
+
+export const getVectors = () => http<VectorsStatus>("/index/vectors");
+/** Rebuild the vectors with the provider of the settings: a job to follow. */
+export const startVectors = () =>
+  http<{ job: number }>("/index/vectors", { method: "POST", headers: headers() });
+
+export interface EmbeddingsTestResponse {
+  ok: boolean;
+  provider: string;
+  model?: string;
+  dim?: number;
+  error?: string;
+}
+
+/** One text to the embedding provider. Never throws on a provider-side failure: read `ok`. */
+export const testEmbeddings = (ov: LlmOverrides = {}) =>
+  http<EmbeddingsTestResponse>("/settings/embeddings/test", jsonInit("POST", ov));
+
 /** Model catalogue, optionally using credentials that are not saved yet. */
 export const listLlmModels = (ov: LlmOverrides = {}) =>
   http<LlmModelsResponse>("/settings/llm/models", {

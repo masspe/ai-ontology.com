@@ -32,6 +32,7 @@ pub mod oidc;
 mod openapi;
 pub mod secrets;
 pub mod sources;
+pub mod vectors;
 pub mod writeback;
 
 use axum::{
@@ -123,6 +124,9 @@ pub struct AppState {
     /// Folders the web app may import a software's code from; none by
     /// default, so the server reads no file for a request.
     pub import_roots: Vec<PathBuf>,
+    /// The `--data` folder: the embedding caches live under it
+    /// (`embeddings/<model>.bin`). `None` in memory.
+    pub data_dir: Option<PathBuf>,
     /// Hidden sheets per clearance set, per generation.
     pub visibility: Arc<VisibilityCache>,
     /// Background jobs (syncs, re-indexes): `jobs::Jobs::open` in
@@ -158,6 +162,7 @@ impl AppState {
             memory_plan: Arc::new(PlRwLock::new(None)),
             backup_dir: None,
             import_roots: Vec::new(),
+            data_dir: None,
             visibility: Arc::new(VisibilityCache::default()),
             jobs: Arc::new(jobs::Jobs::in_memory()),
             sources: Arc::new(sources::SourceStore::in_memory()),
@@ -1378,6 +1383,7 @@ fn build_router_inner(state: AppState, cfg: RouterConfig) -> Router {
     let protected = protected.merge(jobs::routes(settings_jobs.clone()));
     let protected = protected.merge(sources::routes(state_for_sources.clone()));
     let protected = protected.merge(imports::routes(state_for_sources.clone()));
+    let protected = protected.merge(vectors::routes(state_for_sources.clone()));
     let protected = protected.merge(writeback::routes(state_for_sources.clone()));
     let protected = match &audit {
         Some(log) => {
@@ -4068,7 +4074,7 @@ async fn get_ocr_status(State(s): State<AppState>) -> Json<OcrStatusResponse> {
 
 /// Wire dialect spoken by a provider endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProviderKind {
+pub(crate) enum ProviderKind {
     /// OpenAI `chat/completions` shape — OpenAI, Infomaniak AI Tools, and any
     /// other OpenAI-compatible gateway.
     OpenAiCompatible,
@@ -4079,17 +4085,17 @@ enum ProviderKind {
 /// Everything needed to reach one provider, after the stored settings and the
 /// per-request overrides have been merged.
 #[derive(Debug, Clone)]
-struct ProviderCreds {
-    api_key: String,
+pub(crate) struct ProviderCreds {
+    pub(crate) api_key: String,
     /// API root, already product-scoped for Infomaniak. Combine with
     /// [`v1_api_url`] to build a concrete endpoint.
-    base_url: String,
+    pub(crate) base_url: String,
     /// Selected model. Empty is legal here — listing the catalogue is how a
     /// user finds a model to select — but not in [`model_for`].
-    model: String,
-    kind: ProviderKind,
+    pub(crate) model: String,
+    pub(crate) kind: ProviderKind,
     /// Resolved provider name, for responses and error messages.
-    provider: String,
+    pub(crate) provider: String,
 }
 
 impl ProviderCreds {
@@ -4154,7 +4160,10 @@ fn pick(stored: &str, override_value: &Option<String>) -> String {
         .to_string()
 }
 
-fn resolve_provider_creds(llm: &LlmSettings, ov: &LlmOverrides) -> Result<ProviderCreds, String> {
+pub(crate) fn resolve_provider_creds(
+    llm: &LlmSettings,
+    ov: &LlmOverrides,
+) -> Result<ProviderCreds, String> {
     let provider = effective_provider(llm, ov);
     match provider.as_str() {
         "openai" => {
@@ -4363,11 +4372,69 @@ pub enum ConfiguredModel {
     Invalid(String),
 }
 
-/// The embedder the settings select: `None` for the built-in one, a
-/// provider's `/v1/embeddings` otherwise — connected and probed now, so a
-/// bad key or model is this error and not a silent zero-vector index. With
-/// `data_dir`, the vectors are cached under `<data>/embeddings/`, so the
-/// next start re-embeds nothing.
+/// The embedding provider of the settings as credentials, without a
+/// request: `Err` when none is chosen, no model is named, the key is
+/// missing, or the provider has no embeddings API. `ov` lets a probe use
+/// values not saved yet (the form's provider and model).
+pub(crate) fn embedding_creds(
+    llm: &LlmSettings,
+    ov: Option<&LlmOverrides>,
+) -> Result<ProviderCreds, String> {
+    let provider = ov
+        .and_then(|o| o.provider.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| llm.embedding_provider.trim());
+    if provider.is_empty() || provider == "none" {
+        return Err("embeddings: no provider chosen (Réglages › Vecteurs de recherche)".into());
+    }
+    let model = ov
+        .and_then(|o| o.model.as_deref())
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| llm.embedding_model.trim());
+    if model.is_empty() {
+        return Err(format!("embeddings: no model chosen for {provider}"));
+    }
+    let ov = LlmOverrides {
+        provider: Some(provider.to_string()),
+        model: Some(model.to_string()),
+        api_key: ov.and_then(|o| o.api_key.clone()),
+        base_url: ov.and_then(|o| o.base_url.clone()),
+        product_id: ov.and_then(|o| o.product_id.clone()),
+    };
+    let creds = resolve_provider_creds(llm, &ov).map_err(|e| format!("embeddings: {e}"))?;
+    if !matches!(creds.kind, ProviderKind::OpenAiCompatible) {
+        return Err(format!(
+            "embeddings: {} has no embeddings API",
+            creds.provider
+        ));
+    }
+    Ok(creds)
+}
+
+/// Where the vectors of the embedder called `name` are cached:
+/// `<data>/embeddings/<name>.bin`, the system's temporary folder without
+/// a data folder.
+pub(crate) fn embedding_cache_path(data_dir: Option<&std::path::Path>, name: &str) -> PathBuf {
+    let file: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    data_dir
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::env::temp_dir().join("ontology"))
+        .join("embeddings")
+        .join(format!("{file}.bin"))
+}
+
+/// The embedder the settings select, as a start may have it without a
+/// request: `None` for the built-in one; otherwise the provider's client
+/// over the cache its vectors were written to, batches offline — a sheet
+/// the cache does not know scores by its words until Réglages ›
+/// « Calculer les vecteurs » (`POST /index/vectors`). `Err` when the
+/// settings name a provider but no vectors were computed yet, or the
+/// configuration is incomplete: said at start, and the built-in one serves.
 pub fn configured_embedder(
     settings: &Settings,
     data_dir: Option<&std::path::Path>,
@@ -4377,42 +4444,22 @@ pub fn configured_embedder(
     if provider.is_empty() || provider == "none" {
         return Ok(None);
     }
-    if llm.embedding_model.trim().is_empty() {
-        return Err(format!("embeddings: no model chosen for {provider}"));
-    }
-    let ov = LlmOverrides {
-        provider: Some(provider.to_string()),
-        model: Some(llm.embedding_model.trim().to_string()),
-        ..Default::default()
-    };
-    let creds = resolve_provider_creds(llm, &ov).map_err(|e| format!("embeddings: {e}"))?;
-    if !matches!(creds.kind, ProviderKind::OpenAiCompatible) {
+    let creds = embedding_creds(llm, None)?;
+    let name = ontology_rag::RemoteEmbedder::name_for(&creds.model, &creds.base_url);
+    let path = embedding_cache_path(data_dir, &name);
+    let Some((_, dim)) = ontology_index::CachedEmbedder::header(&path) else {
         return Err(format!(
-            "embeddings: {} has no embeddings API",
-            creds.provider
+            "embeddings: no vectors computed yet for {name} — Réglages › Vecteurs de recherche › Calculer les vecteurs"
         ));
-    }
-    let remote = ontology_rag::RemoteEmbedder::connect(creds.api_key, creds.base_url, creds.model)
-        .map_err(|e| e.to_string())?;
-    let remote: Arc<dyn ontology_index::Embedder> = Arc::new(remote);
-    Ok(Some(match data_dir {
-        Some(dir) => {
-            let file: String = remote
-                .name()
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
-            let cache = dir.join("embeddings").join(format!("{file}.bin"));
-            prune_embedding_caches(&cache);
-            Arc::new(ontology_index::CachedEmbedder::open(remote, cache))
-        }
-        None => remote,
-    }))
+    };
+    let remote =
+        ontology_rag::RemoteEmbedder::lazy(creds.api_key, creds.base_url, creds.model, dim)
+            .map_err(|e| e.to_string())?;
+    let cached = ontology_index::CachedEmbedder::open(Arc::new(remote), path);
+    cached.set_batches_online(false);
+    Ok(Some(Arc::new(cached)))
 }
 
-/// The cache of a previous embedding model is dead weight once another is
-/// configured (a model change re-embeds everything): every `.bin` beside
-/// `keep` goes.
 fn prune_embedding_caches(keep: &std::path::Path) {
     let Some(dir) = keep.parent() else {
         return;

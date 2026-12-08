@@ -298,6 +298,8 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/settings/llm/models", &["get", "post"]),
     ("/settings/llm/infomaniak/products", &["post"]),
     ("/settings/ocr/status", &["get"]),
+    ("/settings/embeddings/test", &["post"]),
+    ("/index/vectors", &["get", "post"]),
     ("/feedbacks", &["get", "post"]),
     ("/feedbacks/{id}", &["delete"]),
     ("/logs/tail", &["get"]),

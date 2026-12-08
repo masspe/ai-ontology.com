@@ -10,7 +10,13 @@ import { setLang } from "../lib/i18n";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
-  return { ...actual, getSettings: vi.fn(), getOcrStatus: vi.fn() };
+  return {
+    ...actual,
+    getSettings: vi.fn(),
+    getOcrStatus: vi.fn(),
+    getVectors: vi.fn(() => Promise.resolve({ provider: "none", model: "", embedder: "hash-256", dim: 256, sheets: 0, embedded: 0, job: null })),
+    listJobs: vi.fn(() => Promise.resolve({ jobs: [] })),
+  };
 });
 
 import * as api from "../api";

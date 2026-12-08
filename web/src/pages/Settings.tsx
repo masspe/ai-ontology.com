@@ -4,26 +4,34 @@
 import { useEffect, useState } from "react";
 import Card from "../components/Card";
 import SigninSection from "../components/SigninSection";
+import ThinBar from "../components/ThinBar";
 // @ts-expect-error JSX module
 import { useConfirm } from "../components/ConfirmDialog.jsx";
 import {
   apiBase,
+  cancelJob,
   deleteFeedback,
   getOcrStatus,
   getSettings,
   getStats,
+  getVectors,
   listFeedbacks,
   listInfomaniakProducts,
+  listJobs,
   listLlmModels,
   patchSettings,
+  startVectors,
+  testEmbeddings,
   testLlm,
   type Feedback,
   type InfomaniakProduct,
+  type Job,
   type LlmModelInfo,
   type LlmOverrides,
   type LlmSettingsPatch,
   type OcrStatus,
   type Settings as ServerSettings,
+  type VectorsStatus,
   resetAll,
 } from "../api";
 import {
@@ -889,6 +897,69 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
   const [busy, setBusy] = useState<null | "save" | "test" | "models" | "detect">(null);
   const [msg, setMsg] = useState<LlmFeedback | null>(null);
 
+  // The vectors: which embedder the index runs on, how many sheets have
+  // one, the rebuild running. Nothing goes to the provider before the
+  // button; the saved provider and model are what the job uses.
+  const [vectors, setVectors] = useState<VectorsStatus | null>(null);
+  const [vjob, setVjob] = useState<Job | null>(null);
+  const [vnote, setVnote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [vbusy, setVbusy] = useState(false);
+  const loadVectors = () =>
+    getVectors()
+      .then((v) => setVectors(typeof v?.embedder === "string" ? v : null))
+      .catch(() => setVectors(null));
+  useEffect(() => {
+    void loadVectors();
+  }, []);
+  // A rebuild running when the page opens, or started here, is followed
+  // every second until it ends; the status is read again then.
+  const vjobId = vjob?.status === "running" ? vjob.id : (vectors?.job ?? undefined);
+  useEffect(() => {
+    if (vjobId === undefined) return;
+    const tick = async () => {
+      const jobs = await listJobs().then((r) => r.jobs).catch(() => null);
+      const now = jobs?.find((j) => j.id === vjobId);
+      if (!now) return;
+      setVjob(now);
+      if (now.status !== "running") void loadVectors();
+    };
+    const timer = window.setInterval(() => void tick(), 1000);
+    return () => window.clearInterval(timer);
+  }, [vjobId]);
+  const vrunning = vjob?.status === "running";
+  // The job reads the saved settings: a changed form must be applied first.
+  const vectorsDirty =
+    embeddingProvider !== (llm.embedding_provider ?? "none") ||
+    (embeddingProvider !== "none" && embeddingModel !== (llm.embedding_model ?? ""));
+  const probeEmbeddings = async () => {
+    setVbusy(true);
+    setVnote(null);
+    try {
+      const r = await testEmbeddings({ provider: embeddingProvider, model: embeddingModel });
+      setVnote(
+        r.ok
+          ? { ok: true, text: t("Connexion réussie : {model} répond des vecteurs de {dim} dimensions.", { model: r.model ?? embeddingModel, dim: r.dim ?? 0 }) }
+          : { ok: false, text: r.error ?? t("Échec") },
+      );
+    } catch (e) {
+      setVnote({ ok: false, text: errMsg(e) });
+    } finally {
+      setVbusy(false);
+    }
+  };
+  const computeVectors = async () => {
+    setVbusy(true);
+    setVnote(null);
+    try {
+      const { job } = await startVectors();
+      setVjob({ id: job, status: "running", progress: 0, log: [], message: "" } as unknown as Job);
+    } catch (e) {
+      setVnote({ ok: false, text: errMsg(e) });
+    } finally {
+      setVbusy(false);
+    }
+  };
+
   // Re-sync the form whenever the server state or the selected provider
   // changes. Models reset to the offline fallback: a catalogue fetched for one
   // provider must not linger in another's picker.
@@ -1309,7 +1380,7 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
             <option value="infomaniak">Infomaniak</option>
           </select>
           <span className="field-hint">
-            {t("Un modèle d'embeddings rapproche « salaire » et « paie » ; la clé du fournisseur ci-dessus est réutilisée. Pris en compte au prochain démarrage, qui réindexe tout.")}
+            {t("Un modèle d'embeddings rapproche « salaire » et « paie » ; la clé du fournisseur ci-dessus est réutilisée. Rien n'est envoyé au fournisseur avant « Calculer les vecteurs ».")}
           </span>
         </label>
         {embeddingProvider !== "none" && (
@@ -1328,6 +1399,57 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
               </span>
             )}
           </label>
+        )}
+      </div>
+
+      <div data-testid="vectors" style={{ marginTop: 12 }}>
+        <p className="muted" style={{ margin: 0 }}>
+          {vectors === null
+            ? t("État des vecteurs inconnu.")
+            : vectors.embedder.startsWith("hash-")
+              ? t("Vecteurs intégrés : la recherche s'appuie sur les mots. Choisissez un fournisseur, appliquez, puis calculez.")
+              : t("{n} fiches sur {total} ont un vecteur de {model}.", { n: vectors.embedded, total: vectors.sheets, model: vectors.embedder.split("@")[0] ?? vectors.embedder })}
+        </p>
+        {vrunning && vjob && (
+          <>
+            <ThinBar done={vjob.progress} total={vjob.total} label={t("Calcul des vecteurs")} />
+            <p className="muted" style={{ marginTop: 4 }}>
+              {t("{n} / {total} fiches", { n: vjob.progress, total: vjob.total ?? "?" })}{" "}
+              <button type="button" className="btn-ghost" onClick={() => void cancelJob(vjob.id)}>
+                {t("Arrêter")}
+              </button>
+            </p>
+          </>
+        )}
+        {vjob?.status === "failed" && <div className="error-banner">{vjob.message}</div>}
+        {vjob?.status === "cancelled" && (
+          <p className="muted">{t("Calcul arrêté : les fiches déjà traitées gardent leur vecteur.")}</p>
+        )}
+        <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={embeddingProvider === "none" || vbusy}
+            onClick={() => void probeEmbeddings()}
+          >
+            {t("Tester les embeddings")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={embeddingProvider === "none" || vbusy || vrunning || vectorsDirty}
+            onClick={() => void computeVectors()}
+          >
+            {vrunning ? t("Calcul en cours…") : t("Calculer les vecteurs")}
+          </button>
+        </div>
+        {vectorsDirty && embeddingProvider !== "none" && (
+          <p className="field-hint">{t("Appliquez d'abord la configuration : le calcul utilise le fournisseur et le modèle enregistrés.")}</p>
+        )}
+        {vnote && (
+          <div className={vnote.ok ? "success-banner" : "error-banner"} style={{ marginTop: 8 }}>
+            {vnote.text}
+          </div>
         )}
       </div>
 

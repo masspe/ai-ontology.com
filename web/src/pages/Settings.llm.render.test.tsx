@@ -31,6 +31,11 @@ vi.mock("../api", async () => {
     testLlm: vi.fn(),
     listLlmModels: vi.fn(),
     listInfomaniakProducts: vi.fn(),
+    getVectors: vi.fn(),
+    startVectors: vi.fn(),
+    testEmbeddings: vi.fn(),
+    listJobs: vi.fn(),
+    cancelJob: vi.fn(),
   };
 });
 
@@ -43,7 +48,14 @@ const mocked = api as unknown as {
   testLlm: ReturnType<typeof vi.fn>;
   listLlmModels: ReturnType<typeof vi.fn>;
   listInfomaniakProducts: ReturnType<typeof vi.fn>;
+  getVectors: ReturnType<typeof vi.fn>;
+  startVectors: ReturnType<typeof vi.fn>;
+  testEmbeddings: ReturnType<typeof vi.fn>;
+  listJobs: ReturnType<typeof vi.fn>;
+  cancelJob: ReturnType<typeof vi.fn>;
 };
+
+const builtInVectors = { provider: "none", model: "", embedder: "hash-256", dim: 256, sheets: 3, embedded: 3, job: null };
 
 function makeSettings(llm: Partial<LlmSettings> = {}, ocr: Partial<OcrSettings> = {}): ServerSettings {
   return {
@@ -122,6 +134,8 @@ async function ocrCard() {
 
 beforeEach(() => {
   serve(makeSettings());
+  mocked.getVectors.mockResolvedValue(builtInVectors);
+  mocked.listJobs.mockResolvedValue({ jobs: [] });
   mocked.getOcrStatus.mockResolvedValue(okStatus);
   mocked.testLlm.mockResolvedValue({ ok: true, provider: "openai" });
   mocked.listLlmModels.mockResolvedValue({ models: [] });
@@ -701,5 +715,78 @@ describe("LLM card — retrieval vectors", () => {
         expect.objectContaining({ llm: expect.objectContaining({ embedding_provider: "none", embedding_model: "" }) })
       )
     );
+  });
+});
+
+describe("LLM card — the vectors", () => {
+  it("says the search runs on words with the built-in vectors, and how many sheets a model covers otherwise", async () => {
+    renderPage(<Settings />);
+    const card = await llmCard();
+    expect(await card.findByText(/Vecteurs intégrés : la recherche s'appuie sur les mots/)).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Tester les embeddings" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Calculer les vecteurs" })).toBeDisabled();
+  });
+
+  it("probes the embedding provider with the form's values and shows the dimension, or the provider's error", async () => {
+    mocked.testEmbeddings.mockResolvedValueOnce({ ok: true, provider: "openai", model: "text-embedding-3-small", dim: 1536 });
+    const { user } = renderPage(<Settings />);
+    const card = await llmCard();
+    await user.selectOptions(card.getByLabelText(/Vecteurs de recherche/), "openai");
+    await user.click(card.getByRole("button", { name: "Tester les embeddings" }));
+    expect(mocked.testEmbeddings).toHaveBeenCalledWith({ provider: "openai", model: "text-embedding-3-small" });
+    expect(await card.findByText("Connexion réussie : text-embedding-3-small répond des vecteurs de 1536 dimensions.")).toBeInTheDocument();
+    // Not applied yet: the computation waits for the saved configuration.
+    expect(card.getByRole("button", { name: "Calculer les vecteurs" })).toBeDisabled();
+    expect(card.getByText(/Appliquez d'abord la configuration/)).toBeInTheDocument();
+
+    mocked.testEmbeddings.mockResolvedValueOnce({ ok: false, provider: "openai", error: "401 Unauthorized" });
+    await user.click(card.getByRole("button", { name: "Tester les embeddings" }));
+    expect(await card.findByText("401 Unauthorized")).toBeInTheDocument();
+  });
+
+  it("computes the vectors with the saved configuration, follows the job and reads the status again at the end", async () => {
+    serve(makeSettings({ embedding_provider: "openai", embedding_model: "text-embedding-3-small", openai_api_key_hint: "sk-…" }));
+    mocked.getVectors.mockResolvedValue({ ...builtInVectors, provider: "openai", model: "text-embedding-3-small" });
+    mocked.startVectors.mockResolvedValue({ job: 7 });
+    const running = { id: 7, kind: "vectors", label: "text-embedding-3-small", status: "running", created_at: "", progress: 1, total: 3, message: "", log: [], by: "" };
+    mocked.listJobs.mockResolvedValue({ jobs: [running] });
+    const { user } = renderPage(<Settings />);
+    const card = await llmCard();
+    const compute = await card.findByRole("button", { name: "Calculer les vecteurs" });
+    expect(compute).toBeEnabled();
+    await user.click(compute);
+    expect(mocked.startVectors).toHaveBeenCalledTimes(1);
+    const bar = await card.findByRole("progressbar", {}, { timeout: 3000 });
+    await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "33"), { timeout: 3000 });
+    expect(card.getByText("1 / 3 fiches")).toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Calcul en cours…" })).toBeDisabled();
+    await user.click(card.getByRole("button", { name: "Arrêter" }));
+    expect(mocked.cancelJob).toHaveBeenCalledWith(7);
+
+    mocked.getVectors.mockResolvedValue({ provider: "openai", model: "text-embedding-3-small", embedder: "text-embedding-3-small@https://api.openai.com", dim: 1536, sheets: 3, embedded: 3, job: null });
+    mocked.listJobs.mockResolvedValue({ jobs: [{ ...running, status: "done", progress: 3 }] });
+    expect(await card.findByText("3 fiches sur 3 ont un vecteur de text-embedding-3-small.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(card.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows a failed or stopped computation in words", async () => {
+    serve(makeSettings({ embedding_provider: "openai", embedding_model: "text-embedding-3-small" }));
+    mocked.getVectors.mockResolvedValue({ ...builtInVectors, provider: "openai", model: "text-embedding-3-small", job: 9 });
+    mocked.listJobs.mockResolvedValue({ jobs: [{ id: 9, kind: "vectors", label: "x", status: "failed", created_at: "", progress: 0, message: "embeddings: 500", log: [], by: "" }] });
+    renderPage(<Settings />);
+    const card = await llmCard();
+    expect(await card.findByText("embeddings: 500", {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("says a stopped computation kept what was done, and a refused start in its words", async () => {
+    serve(makeSettings({ embedding_provider: "openai", embedding_model: "text-embedding-3-small" }));
+    mocked.getVectors.mockResolvedValue({ ...builtInVectors, provider: "openai", model: "text-embedding-3-small", job: 9 });
+    mocked.listJobs.mockResolvedValue({ jobs: [{ id: 9, kind: "vectors", label: "x", status: "cancelled", created_at: "", progress: 1, message: "cancelled", log: [], by: "" }] });
+    mocked.startVectors.mockRejectedValue(new Error("the vectors are already being computed (job 9)"));
+    const { user } = renderPage(<Settings />);
+    const card = await llmCard();
+    expect(await card.findByText(/Calcul arrêté/, {}, { timeout: 3000 })).toBeInTheDocument();
+    await user.click(card.getByRole("button", { name: "Calculer les vecteurs" }));
+    expect(await card.findByText(/already being computed/)).toBeInTheDocument();
   });
 });

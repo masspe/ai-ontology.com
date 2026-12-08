@@ -24,6 +24,8 @@ vi.mock("../api", async () => {
     testLlm: vi.fn(),
     listLlmModels: vi.fn(),
     listInfomaniakProducts: vi.fn(),
+    getVectors: vi.fn(() => Promise.resolve({ provider: "none", model: "", embedder: "hash-256", dim: 256, sheets: 0, embedded: 0, job: null })),
+    listJobs: vi.fn(() => Promise.resolve({ jobs: [] })),
   };
 });
 

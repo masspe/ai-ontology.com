@@ -85,6 +85,39 @@ impl RemoteEmbedder {
         base_url: impl Into<String>,
         model: impl Into<String>,
     ) -> Result<Self, EmbedError> {
+        let mut me = Self::build(api_key, base_url, model, 0)?;
+        let probe = me.call(&["dimension"])?;
+        me.dim = probe.first().map(Vec::len).ok_or(EmbedError::Shape)?;
+        if me.dim == 0 {
+            return Err(EmbedError::Shape);
+        }
+        Ok(me)
+    }
+
+    /// The same client without the probe: `dim` is already known (a cache
+    /// written by this model), so a start sends nothing; the first text
+    /// asks. A vector of another length is a [`EmbedError::Shape`] then.
+    pub fn lazy(
+        api_key: impl Into<String>,
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        dim: usize,
+    ) -> Result<Self, EmbedError> {
+        Self::build(api_key, base_url, model, dim)
+    }
+
+    /// What [`Embedder::name`] says for this model at this host: the key of
+    /// its cache file, computable without a client.
+    pub fn name_for(model: &str, base_url: &str) -> String {
+        format!("{model}@{base_url}")
+    }
+
+    fn build(
+        api_key: impl Into<String>,
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        dim: usize,
+    ) -> Result<Self, EmbedError> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -101,15 +134,10 @@ impl RemoteEmbedder {
             api_key: api_key.into(),
             base_url: base_url.into(),
             model: model.into(),
-            dim: 0,
+            dim,
             max_chars: 0,
         };
         me.max_chars = input_chars(&me.model);
-        let probe = me.call(&["dimension"])?;
-        me.dim = probe.first().map(Vec::len).ok_or(EmbedError::Shape)?;
-        if me.dim == 0 {
-            return Err(EmbedError::Shape);
-        }
         Ok(me)
     }
 
@@ -177,6 +205,9 @@ impl RemoteEmbedder {
         if resp.data.len() != texts.len() {
             return Err(EmbedError::Shape);
         }
+        if self.dim != 0 && resp.data.iter().any(|d| d.embedding.len() != self.dim) {
+            return Err(EmbedError::Shape);
+        }
         let mut out = vec![Vec::new(); texts.len()];
         for d in resp.data {
             let slot = out.get_mut(d.index).ok_or(EmbedError::Shape)?;
@@ -212,7 +243,7 @@ impl Embedder for RemoteEmbedder {
     }
 
     fn name(&self) -> String {
-        format!("{}@{}", self.model, self.base_url)
+        Self::name_for(&self.model, &self.base_url)
     }
 
     fn embed(&self, text: &str) -> Vec<f32> {

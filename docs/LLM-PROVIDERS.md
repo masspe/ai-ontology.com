@@ -98,29 +98,39 @@ not neighbours. A provider's embedding model makes them so, in any
 language.
 
 In Settings → LLM, *Vecteurs de recherche*: choose `OpenAI` or
-`Infomaniak` and a model (`text-embedding-3-small`, or the embedding
-model your Infomaniak product offers); the provider's key and base URL
-above are reused. Equivalent `settings.json` keys:
+`Infomaniak` and a model from the list (OpenAI: `text-embedding-3-small`,
+`-large`; Infomaniak: `mini_lm_l12_v2` — free, 128 tokens a text —,
+`bge_multilingual_gemma2`); the provider's key and base URL above are
+reused. *Appliquer* saves them. Equivalent `settings.json` keys:
 `llm.embedding_provider`, `llm.embedding_model`.
 
-What happens then:
+Nothing goes to the provider until someone asks:
 
-- The setting is read at the next start of `ontology serve` (or any
-  `ontology` command), which connects to the provider, probes the vector
-  dimension and reindexes every sheet — one request per 64 texts, on
-  every core. Each text is cut to the model's window first (`input_chars`:
-  300 characters for a MiniLM model, 20 000 otherwise): a sheet's text
-  starts with its name and description, so a small model still sees what
-  matters, and a provider never answers 413. A bad key or model is reported at that start and the
-  built-in embedder is used instead; nothing is half-indexed.
-- Vectors are cached under `<data>/embeddings/<model>.bin`, so the next
-  start re-embeds nothing and an import pays only for new or changed
-  sheets. A new model is a new cache.
+- *Tester les embeddings* (`POST /settings/embeddings/test`, the form's
+  provider and model, unsaved) sends one text and shows the vectors'
+  dimension or the provider's error.
+- *Calculer les vecteurs* (`POST /index/vectors`) connects to the saved
+  provider — a bad key or model is refused there, not in a job — switches
+  the index to it and re-embeds every sheet as a job: a progress bar over
+  the sheets, a stop button (the sheets done keep their vector), one at a
+  time. The words keep finding every sheet while the rows fill. One
+  request per 64 texts, on every core; each text is cut to the model's
+  window first (`input_chars`: 300 characters for a MiniLM model, 20 000
+  otherwise — a sheet's text starts with its name and description).
+- The status line (`GET /index/vectors`) says which embedder the index
+  runs on and how many sheets have a vector. Run the job again after an
+  import: only the new or changed sheets are sent.
+- Vectors are cached under `<data>/embeddings/<model>.bin`. A start reads
+  the cache's header for the model and dimension and serves what it holds
+  without a request; a sheet the cache does not know scores by its words
+  until the next job. A new model is a new cache (the old one is removed).
+- A single sheet typed in the web app is embedded on arrival (one small
+  request); an import is not — click the button when it is over.
 - A request that fails leaves its sheets without a vector score (never a
-  wrong one) and is retried at the next reindex.
-- Cost: one embedding per sheet text. On a 530 000-sheet software model
-  that is about 30 M tokens once (≈ $0.60 with `text-embedding-3-small`),
-  then only what changes.
+  wrong one); the next job asks again.
+- Cost: one embedding per sheet text, once. On a 31 000-sheet software
+  model that is about 4 M tokens (≈ CHF 0.25 with `bge_multilingual_gemma2`,
+  ≈ $0.08 with `text-embedding-3-small`), then only what changes.
 
 ## Prompt caching
 

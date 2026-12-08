@@ -673,6 +673,13 @@ const SPEC_JSON: &str = r##"{
             "/settings/ocr/status": {
                 "get": { "summary": "Availability of the OCR engines (tesseract / ocrmypdf / ghostscript, Google Vision key)", "tags": ["admin"], "responses": { "200": { "description": "Engine probes" } } }
             },
+            "/settings/embeddings/test": {
+                "post": { "summary": "Probe the embedding provider with one text; accepts an unsaved provider and model", "tags": ["admin"], "responses": { "200": { "description": "Result, ok=false on failure" } } }
+            },
+            "/index/vectors": {
+                "get":  { "summary": "The embedder the index runs on and how many sheets have a vector", "tags": ["admin"], "responses": { "200": { "description": "Status" } } },
+                "post": { "summary": "Rebuild the vectors with the embedding provider of the settings, as a job", "tags": ["admin"], "responses": { "200": { "description": "Job id" } } }
+            },
             "/ingest/analyze": {
                 "post": {
                     "summary": "LLM-analyze an uploaded document into an ontology proposal (nothing is written)",

@@ -7,12 +7,17 @@
 
 //! Vectors remembered on disk, keyed by the text they embed.
 //!
-//! A remote embedder costs a request per batch; the index re-embeds every
-//! sheet at each start. The cache makes the second start free and an
-//! import pay only for what changed. One file per embedder (its `name()`
-//! is in the header: a new model is a new cache), rows of
-//! `(hash of the text, vector)`; a zero vector — a request that failed —
-//! is never kept, so the next reindex asks again.
+//! A remote embedder costs a request per batch. The cache makes a start
+//! free and a rebuild pay only for what changed. One file per embedder
+//! (its `name()` and dimension are in the header: a new model is a new
+//! cache), rows of `(hash of the text, vector)`; a zero vector — a request
+//! that failed — is never kept, so the next rebuild asks again.
+//!
+//! Batches ask the provider only while [`CachedEmbedder::set_batches_online`]
+//! says so — the vectors job in the server — so a start or an import never
+//! spends: a text the cache does not know gets a zero vector (no score,
+//! never a wrong one) until the next job. A single text (a question, one
+//! sheet typed in) always asks.
 
 use ahash::AHashMap;
 use parking_lot::RwLock;
@@ -29,6 +34,7 @@ pub struct CachedEmbedder {
     path: PathBuf,
     rows: RwLock<AHashMap<u64, Vec<f32>>>,
     dirty: AtomicBool,
+    batches_online: AtomicBool,
 }
 
 fn key(text: &str) -> u64 {
@@ -47,7 +53,43 @@ impl CachedEmbedder {
             path,
             rows: RwLock::new(rows),
             dirty: AtomicBool::new(false),
+            batches_online: AtomicBool::new(true),
         }
+    }
+
+    /// The embedder a cache file was written by and its dimension, read
+    /// from the header alone: enough to rebuild that embedder without a
+    /// probe. `None` for a missing or foreign file.
+    pub fn header(path: &Path) -> Option<(String, usize)> {
+        let bytes = std::fs::read(path).ok()?;
+        let mut at = 0usize;
+        let (name, dim) = Self::read_header(&bytes, &mut at)?;
+        Some((name.to_string(), dim))
+    }
+
+    fn read_header<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(&'a str, usize)> {
+        let mut take = |n: usize| -> Option<&'a [u8]> {
+            let s = bytes.get(*at..*at + n)?;
+            *at += n;
+            Some(s)
+        };
+        if take(8)? != MAGIC {
+            return None;
+        }
+        let name_len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let name = std::str::from_utf8(take(name_len)?).ok()?;
+        let dim = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        Some((name, dim))
+    }
+
+    /// Whether a batch may ask the provider for the texts it does not know.
+    /// Off, a miss is a zero vector; a single text always asks.
+    pub fn set_batches_online(&self, online: bool) {
+        self.batches_online.store(online, Ordering::Release);
+    }
+
+    pub fn batches_online(&self) -> bool {
+        self.batches_online.load(Ordering::Acquire)
     }
 
     fn load(path: &Path, name: &str, dim: usize) -> Option<AHashMap<u64, Vec<f32>>> {
@@ -58,14 +100,7 @@ impl CachedEmbedder {
             *at += n;
             Some(s)
         };
-        if take(&mut at, 8)? != MAGIC {
-            return None;
-        }
-        let name_len = u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize;
-        if std::str::from_utf8(take(&mut at, name_len)?).ok()? != name {
-            return None;
-        }
-        if u32::from_le_bytes(take(&mut at, 4)?.try_into().ok()?) as usize != dim {
+        if Self::read_header(&bytes, &mut at)? != (name, dim) {
             return None;
         }
         let count = u64::from_le_bytes(take(&mut at, 8)?.try_into().ok()?) as usize;
@@ -155,7 +190,7 @@ impl Embedder for CachedEmbedder {
             texts.iter().map(|t| rows.get(&key(t)).cloned()).collect()
         };
         let missing: Vec<usize> = (0..texts.len()).filter(|i| out[*i].is_none()).collect();
-        if !missing.is_empty() {
+        if !missing.is_empty() && self.batches_online() {
             let asked: Vec<&str> = missing.iter().map(|&i| texts[i]).collect();
             let fresh = self.inner.embed_batch(&asked);
             for (i, v) in missing.into_iter().zip(fresh) {
@@ -163,7 +198,10 @@ impl Embedder for CachedEmbedder {
                 out[i] = Some(v);
             }
         }
-        out.into_iter().map(Option::unwrap_or_default).collect()
+        let dim = self.dim();
+        out.into_iter()
+            .map(|v| v.unwrap_or_else(|| vec![0.0; dim]))
+            .collect()
     }
 
     fn flush(&self) {
@@ -227,6 +265,35 @@ mod tests {
         assert!(!reopened.is_empty());
         assert_eq!(reopened.embed("beta"), batch[1]);
         assert_eq!(inner2.1.load(Ordering::Relaxed), 0, "served from disk");
+    }
+
+    #[test]
+    fn the_header_names_the_embedder_and_batches_can_be_kept_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.bin");
+        assert_eq!(CachedEmbedder::header(&path), None, "no file yet");
+        let inner = counting();
+        let cache = CachedEmbedder::open(inner.clone(), &path);
+        let known = cache.embed("alpha");
+        cache.save().unwrap();
+        assert_eq!(CachedEmbedder::header(&path), Some(("counting".into(), 8)));
+        std::fs::write(dir.path().join("x.bin"), b"nonsense").unwrap();
+        assert_eq!(CachedEmbedder::header(&dir.path().join("x.bin")), None);
+
+        // Offline, a batch serves what it knows and zeros the rest without
+        // a request; a single text still asks.
+        cache.set_batches_online(false);
+        assert!(!cache.batches_online());
+        let asked = inner.1.load(Ordering::Relaxed);
+        let batch = cache.embed_batch(&["alpha", "beta"]);
+        assert_eq!(batch[0], known);
+        assert_eq!(batch[1], vec![0.0; 8]);
+        assert_eq!(inner.1.load(Ordering::Relaxed), asked, "no request offline");
+        assert_eq!(cache.len(), 1, "a zero vector is not kept");
+        assert_ne!(cache.embed("beta"), vec![0.0; 8]);
+        assert_eq!(inner.1.load(Ordering::Relaxed), asked + 1);
+        cache.set_batches_online(true);
+        assert!(cache.batches_online());
     }
 
     #[test]

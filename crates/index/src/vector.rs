@@ -21,7 +21,9 @@ use crate::embed::{cosine, top_k, Embedder};
 /// the available cores with scoped threads — no dependency, no pool — so a
 /// query costs O(N · dim / cores).
 pub struct VectorIndex {
-    embedder: Arc<dyn Embedder>,
+    /// Swapped by [`VectorIndex::set_embedder`] when the vectors are
+    /// rebuilt with another model; the rows then start again.
+    embedder: RwLock<Arc<dyn Embedder>>,
     rows: RwLock<Rows>,
 }
 
@@ -35,6 +37,12 @@ struct Rows {
     /// Row `i` is `data[i * dim..(i + 1) * dim]`.
     data: Vec<f32>,
     pos: AHashMap<ConceptId, usize>,
+    /// Rows that are not all zeros: the sheets that have a vector score.
+    filled: usize,
+}
+
+fn is_filled(v: &[f32]) -> bool {
+    v.iter().any(|x| *x != 0.0)
 }
 
 /// Rows per thread below which a second thread costs more than it saves.
@@ -55,15 +63,19 @@ impl Rows {
             v.len(),
             self.dim
         );
+        let now = usize::from(is_filled(v));
         match self.pos.get(&id) {
             Some(&i) => {
                 let d = self.dim;
+                let before = usize::from(is_filled(self.row(i)));
                 self.data[i * d..(i + 1) * d].copy_from_slice(v);
+                self.filled = self.filled + now - before;
             }
             None => {
                 self.pos.insert(id, self.ids.len());
                 self.ids.push(id);
                 self.data.extend_from_slice(v);
+                self.filled += now;
             }
         }
     }
@@ -72,6 +84,7 @@ impl Rows {
         let Some(i) = self.pos.remove(&id) else {
             return;
         };
+        self.filled -= usize::from(is_filled(self.row(i)));
         // Swap-remove keeps the rows dense; the moved row gets its new
         // position.
         let last = self.ids.len() - 1;
@@ -108,7 +121,7 @@ impl VectorIndex {
     pub fn new(embedder: Arc<dyn Embedder>) -> Self {
         let dim = embedder.dim();
         Self {
-            embedder,
+            embedder: RwLock::new(embedder),
             rows: RwLock::new(Rows {
                 dim,
                 ..Default::default()
@@ -116,8 +129,33 @@ impl VectorIndex {
         }
     }
 
+    /// Another embedder: its vectors have another meaning (and often
+    /// another length), so every row goes; the caller re-embeds.
+    pub fn set_embedder(&self, embedder: Arc<dyn Embedder>) {
+        let mut e = self.embedder.write();
+        let mut r = self.rows.write();
+        *r = Rows {
+            dim: embedder.dim(),
+            ..Default::default()
+        };
+        *e = embedder;
+    }
+
+    pub fn embedder_name(&self) -> String {
+        self.embedder.read().name()
+    }
+
+    pub fn dim(&self) -> usize {
+        self.rows.read().dim
+    }
+
+    /// Rows with a vector that is not all zeros.
+    pub fn filled(&self) -> usize {
+        self.rows.read().filled
+    }
+
     pub fn insert(&self, id: ConceptId, text: &str) {
-        let v = self.embedder.embed(text);
+        let v = self.embedder.read().embed(text);
         self.insert_vector(id, &v);
     }
 
@@ -138,17 +176,17 @@ impl VectorIndex {
 
     /// Embed `text` without inserting: the parallel half of an insert.
     pub fn embed(&self, text: &str) -> Vec<f32> {
-        self.embedder.embed(text)
+        self.embedder.read().embed(text)
     }
 
     /// Embed many texts, in order, the way the embedder prefers.
     pub fn embed_batch(&self, texts: &[&str]) -> Vec<Vec<f32>> {
-        self.embedder.embed_batch(texts)
+        self.embedder.read().embed_batch(texts)
     }
 
     /// Let the embedder persist what it caches.
     pub fn flush(&self) {
-        self.embedder.flush();
+        self.embedder.read().flush();
     }
 
     pub fn remove(&self, id: ConceptId) {
@@ -175,7 +213,7 @@ impl VectorIndex {
         limit: usize,
         keep: &(dyn Fn(ConceptId) -> bool + Sync),
     ) -> Vec<(ConceptId, f32)> {
-        let q = self.embedder.embed(query);
+        let q = self.embedder.read().embed(query);
         let r = self.rows.read();
         let n = r.ids.len();
         if n == 0 || limit == 0 {

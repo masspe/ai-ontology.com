@@ -116,8 +116,13 @@ The vector side of the index comes from an `Embedder`: the built-in
 hashing one (`HashEmbedder`, offline, no meaning) or a provider's
 embedding model (`RemoteEmbedder` in `ontology-rag`, OpenAI-compatible
 `/v1/embeddings`, batched, blocking on its own runtime), wrapped in a
-disk cache keyed by text (`CachedEmbedder`, `<data>/embeddings/`). See
-LLM-PROVIDERS.md → Embeddings.
+disk cache keyed by text (`CachedEmbedder`, `<data>/embeddings/`). The
+provider is asked only by the vectors job (`POST /index/vectors`, module
+`vectors` in the server): a start reads the cache's header and serves it
+without a request, batches stay offline (a miss is a zero vector), and the
+index swaps its embedder when the job starts (`HybridIndex::set_embedder`,
+`reindex_vectors` with progress and cancel). See LLM-PROVIDERS.md →
+Embeddings.
 
 Implemented in `crates/index`.
 

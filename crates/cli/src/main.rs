@@ -669,8 +669,9 @@ async fn real_main() -> Result<()> {
     // Resolved before the match, which moves the subcommand out of `cli`.
     let settings_file = settings_path(&cli);
 
-    // The embedder the settings choose; the built-in one when none is, or
-    // when the chosen provider does not answer (said, not hidden).
+    // The embedder the settings choose, over its cache and without a request;
+    // the built-in one when none is, or when no vectors were computed yet
+    // (said, not hidden: Réglages › Vecteurs de recherche › Calculer).
     let embedder: Arc<dyn ontology_index::Embedder> = match configured_embedder(
         &Settings::load_or_default(&settings_file),
         cli.data.as_deref(),
@@ -1334,6 +1335,7 @@ async fn real_main() -> Result<()> {
                 None => None,
             };
             if let Some(dir) = cli.data.as_ref() {
+                state.data_dir = Some(dir.clone());
                 let jobs = ontology_server::jobs::Jobs::open(dir.join("jobs.json"))
                     .with_context(|| format!("opening {}", dir.join("jobs.json").display()))?;
                 state.jobs = Arc::new(jobs);

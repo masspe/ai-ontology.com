@@ -215,3 +215,23 @@ async fn a_small_model_gets_the_head_of_each_text() {
     assert_eq!(ontology_rag::input_chars("text-embedding-3-small"), 20_000);
     assert_eq!(ontology_rag::input_chars("MiniLM-L12-v2"), 300);
 }
+
+/// A lazy client sends nothing until a text comes, carries the dimension
+/// it was given, and refuses a vector of another length.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lazy_client_asks_nothing_at_start() {
+    let (base, seen) = serve("200 OK", vectors).await;
+    let e = RemoteEmbedder::lazy("k", base.clone(), "m", 3).unwrap();
+    assert_eq!(e.dim(), 3);
+    assert_eq!(e.name(), RemoteEmbedder::name_for("m", &base));
+    assert!(seen.lock().await.is_empty(), "no probe");
+    assert_eq!(e.embed("a"), vec![0.0, 1.0, 0.0]);
+    assert_eq!(seen.lock().await.len(), 1);
+
+    let wrong = RemoteEmbedder::lazy("k", base, "m", 5).unwrap();
+    assert_eq!(
+        wrong.embed("a"),
+        vec![0.0; 5],
+        "another length: a zero vector, logged"
+    );
+}

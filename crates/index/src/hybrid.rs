@@ -182,6 +182,72 @@ impl HybridIndex {
         self.vector.flush();
     }
 
+    /// Another embedder for the vector half: its rows start empty — the
+    /// words still find every sheet — until [`HybridIndex::reindex_vectors`].
+    pub fn set_embedder(&self, embedder: Arc<dyn Embedder>) {
+        self.vector.set_embedder(embedder);
+    }
+
+    pub fn embedder_name(&self) -> String {
+        self.vector.embedder_name()
+    }
+
+    pub fn vector_dim(&self) -> usize {
+        self.vector.dim()
+    }
+
+    /// Sheets whose vector is not all zeros: what the vector half scores.
+    pub fn vectors_filled(&self) -> usize {
+        self.vector.filled()
+    }
+
+    /// The vector half alone, every sheet, groups of 64 on every core, with
+    /// `progress(done, total)` after each group and a stop as soon as
+    /// `cancelled()` says so (the sheets done stay). Returns the sheets
+    /// embedded. The words are untouched.
+    pub fn reindex_vectors(
+        &self,
+        progress: &(dyn Fn(usize, usize) + Sync),
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> usize {
+        let texts: Vec<(ConceptId, String)> = self
+            .graph
+            .all_concepts()
+            .into_iter()
+            .map(|c| (c.id, c.indexable_text()))
+            .collect();
+        let total = texts.len();
+        self.vector.reserve(total);
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        const BATCH: usize = 65_536;
+        const GROUP: usize = 64;
+        for batch in texts.chunks(BATCH) {
+            if cancelled() {
+                break;
+            }
+            let groups: Vec<&[(ConceptId, String)]> = batch.chunks(GROUP).collect();
+            let vectors = parallel_map_min(&groups, 1, |group| {
+                if cancelled() {
+                    return None;
+                }
+                let refs: Vec<&str> = group.iter().map(|(_, t)| t.as_str()).collect();
+                let vs = self.vector.embed_batch(&refs);
+                let n =
+                    done.fetch_add(group.len(), std::sync::atomic::Ordering::Relaxed) + group.len();
+                progress(n, total);
+                Some(vs)
+            });
+            for (group, vs) in groups.iter().zip(vectors) {
+                let Some(vs) = vs else { continue };
+                for ((id, _), v) in group.iter().zip(vs) {
+                    self.vector.insert_vector(*id, &v);
+                }
+            }
+        }
+        self.vector.flush();
+        done.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn index_concept(&self, id: ConceptId) -> ontology_graph::GraphResult<()> {
         let c = self.graph.get_concept(id)?;
         let text = c.indexable_text();
@@ -423,6 +489,59 @@ mod tests {
         })
         .unwrap();
         o
+    }
+
+    /// Swapping the embedder empties the vector half (its rows have another
+    /// meaning), `reindex_vectors` fills it with progress, and a cancel
+    /// stops it where it is.
+    #[test]
+    fn the_vector_half_is_rebuilt_apart_with_progress_and_a_stop() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let g = OntologyGraph::with_arc(ontology());
+        for name in ["alpha", "beta", "gamma"] {
+            g.upsert_concept(Concept::new(ConceptId(0), "Topic", name))
+                .unwrap();
+        }
+        let index = HybridIndex::with_default_embedder(g.clone());
+        index.reindex_all();
+        assert_eq!(index.vectors_filled(), 3);
+        let dim = index.vector_dim();
+
+        index.set_embedder(Arc::new(HashEmbedder::new(dim / 2)));
+        assert_eq!(index.vectors_filled(), 0, "another model: rows start again");
+        assert_eq!(index.vector_dim(), dim / 2);
+        assert!(index.embedder_name().starts_with("hash-"));
+        let beta = g.find_by_name("Topic", "beta").unwrap();
+        let lexical: Vec<ConceptId> = index
+            .rank(&RetrievalRequest {
+                query: "beta".into(),
+                top_k: 3,
+                lexical_weight: 1.0,
+                ..Default::default()
+            })
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(lexical, vec![beta], "the words still find the sheet");
+
+        let last = AtomicUsize::new(0);
+        let n = index.reindex_vectors(
+            &|done, total| {
+                assert_eq!(total, 3);
+                last.fetch_max(done, Ordering::Relaxed);
+            },
+            &|| false,
+        );
+        assert_eq!(n, 3);
+        assert_eq!(last.load(Ordering::Relaxed), 3);
+        assert_eq!(index.vectors_filled(), 3);
+
+        // Cancelled before the first group: nothing embedded, nothing lost.
+        index.set_embedder(Arc::new(HashEmbedder::new(dim)));
+        let stop = AtomicBool::new(true);
+        let n = index.reindex_vectors(&|_, _| {}, &|| stop.load(Ordering::Relaxed));
+        assert_eq!(n, 0);
+        assert_eq!(index.vectors_filled(), 0);
     }
 
     #[test]
