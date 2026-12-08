@@ -142,6 +142,7 @@ export const pagesA: Record<string, string> = {
   "Intégrés (sans réseau, pas de sens)": "Built-in (no network, no meaning)",
   "Un modèle d'embeddings rapproche « salaire » et « paie » ; la clé du fournisseur ci-dessus est réutilisée. Pris en compte au prochain démarrage, qui réindexe tout.": "An embedding model brings “salary” and “pay” together; the provider key above is reused. Applied at the next start, which reindexes everything.",
   "Modèle d'embeddings": "Embedding model",
+  "Gratuit, 128 tokens par texte : le nom et la description de chaque fiche, pas ses propriétés.": "Free, 128 tokens a text: the name and description of each sheet, not its properties.",
   "Avancé — URL de base": "Advanced — base URL",
   "URL de base (laisser vide sauf proxy / préproduction)": "Base URL (leave empty except for proxy / staging)",
   "(déduite du product ID)": "(derived from the product ID)",

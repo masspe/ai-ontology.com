@@ -22,6 +22,25 @@ use crate::model::v1_api_url;
 /// unit of retry.
 pub const BATCH: usize = 64;
 
+/// Characters kept of each text: a model refuses an input past its window
+/// (413), and a sheet's text starts with its name and description, so its
+/// head is what matters. Small models (MiniLM: 128 tokens) keep ~2.5
+/// characters a token on accented text and codes; the rest take 8 k tokens.
+pub fn input_chars(model: &str) -> usize {
+    let m = model.to_ascii_lowercase();
+    if m.contains("minilm") || m.contains("mini_lm") {
+        300
+    } else {
+        20_000
+    }
+}
+
+fn head(text: &str, chars: usize) -> &str {
+    text.char_indices()
+        .nth(chars)
+        .map_or(text, |(i, _)| &text[..i])
+}
+
 pub struct RemoteEmbedder {
     http: reqwest::Client,
     rt: &'static tokio::runtime::Runtime,
@@ -29,6 +48,7 @@ pub struct RemoteEmbedder {
     base_url: String,
     model: String,
     dim: usize,
+    max_chars: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -82,7 +102,9 @@ impl RemoteEmbedder {
             base_url: base_url.into(),
             model: model.into(),
             dim: 0,
+            max_chars: 0,
         };
+        me.max_chars = input_chars(&me.model);
         let probe = me.call(&["dimension"])?;
         me.dim = probe.first().map(Vec::len).ok_or(EmbedError::Shape)?;
         if me.dim == 0 {
@@ -98,9 +120,10 @@ impl RemoteEmbedder {
     /// One request; the texts come back in their order.
     fn call(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EmbedError> {
         let url = v1_api_url(&self.base_url, "embeddings");
+        let heads: Vec<&str> = texts.iter().map(|t| head(t, self.max_chars)).collect();
         let body = serde_json::to_string(&Request {
             model: &self.model,
-            input: texts,
+            input: &heads,
         })
         .map_err(|e| EmbedError::Http(e.to_string()))?;
         let http = self.http.clone();

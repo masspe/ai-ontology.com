@@ -194,3 +194,24 @@ async fn a_server_that_is_not_there_is_a_connect_error() {
         .expect("no server");
     assert!(err.to_string().starts_with("embeddings:"), "{err}");
 }
+
+/// A small model refuses a text past its window (Infomaniak's free MiniLM:
+/// 128 tokens), so each text is cut to its head — name and description
+/// come first in a sheet's text — on a character boundary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_small_model_gets_the_head_of_each_text() {
+    let (base, seen) = serve("200 OK", vectors).await;
+    let e = RemoteEmbedder::connect("k", base, "mini_lm_l12_v2").unwrap();
+    let long = "é".repeat(1_000);
+    assert_eq!(e.embed(&long), vec![0.0, 1.0, 0.0]);
+    let log = seen.lock().await;
+    let req = &log[1];
+    let input = req
+        .split_once("\"input\":[\"")
+        .map(|(_, r)| r.split('\"').next().unwrap())
+        .unwrap();
+    assert_eq!(input.chars().count(), 300, "{req}");
+
+    assert_eq!(ontology_rag::input_chars("text-embedding-3-small"), 20_000);
+    assert_eq!(ontology_rag::input_chars("MiniLM-L12-v2"), 300);
+}

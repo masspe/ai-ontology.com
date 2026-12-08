@@ -108,7 +108,10 @@ What happens then:
 - The setting is read at the next start of `ontology serve` (or any
   `ontology` command), which connects to the provider, probes the vector
   dimension and reindexes every sheet — one request per 64 texts, on
-  every core. A bad key or model is reported at that start and the
+  every core. Each text is cut to the model's window first (`input_chars`:
+  300 characters for a MiniLM model, 20 000 otherwise): a sheet's text
+  starts with its name and description, so a small model still sees what
+  matters, and a provider never answers 413. A bad key or model is reported at that start and the
   built-in embedder is used instead; nothing is half-indexed.
 - Vectors are cached under `<data>/embeddings/<model>.bin`, so the next
   start re-embeds nothing and an import pays only for new or changed

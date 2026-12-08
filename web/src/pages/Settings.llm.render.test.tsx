@@ -679,6 +679,15 @@ describe("LLM card — retrieval vectors", () => {
     expect(names).toEqual(["bge-m3", "mini_lm_l12_v2", "bge_multilingual_gemma2"]);
   });
 
+  it("says what the free small model reads of each sheet, and only for it", async () => {
+    const { user } = renderPage(<Settings />);
+    const card = await llmCard();
+    await user.selectOptions(card.getByLabelText(/Vecteurs de recherche/), "infomaniak");
+    expect(card.getByText(/128 tokens par texte/)).toBeInTheDocument();
+    await user.selectOptions(card.getByLabelText(/Modèle d'embeddings/), "bge_multilingual_gemma2");
+    expect(card.queryByText(/128 tokens par texte/)).toBeNull();
+  });
+
   it("sends an empty model when the built-in vectors are chosen again", async () => {
     serve(makeSettings({ embedding_provider: "infomaniak", embedding_model: "bge-m3" }));
     const { user } = renderPage(<Settings />);

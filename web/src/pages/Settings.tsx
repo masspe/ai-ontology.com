@@ -1322,6 +1322,11 @@ function LlmServerSection({ settings, onPatch }: LlmServerSectionProps) {
                 </option>
               ))}
             </select>
+            {/mini_?lm/i.test(embeddingModel) && (
+              <span className="field-hint">
+                {t("Gratuit, 128 tokens par texte : le nom et la description de chaque fiche, pas ses propriétés.")}
+              </span>
+            )}
           </label>
         )}
       </div>
