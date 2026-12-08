@@ -21,7 +21,7 @@ import {
 
 export default function Queries() {
   const confirm = useConfirm();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const initialQ = params.get("q") ?? "";
   const runId = params.get("run");
   const [pinned, setPinned] = useState<number[]>(() => pinnedIds());
@@ -46,6 +46,20 @@ export default function Queries() {
   useEffect(() => {
     refresh();
   }, []);
+
+  // `?q=` is asked on arrival (the ask box); consumed, so that a reload or
+  // « retour » does not ask it again.
+  useEffect(() => {
+    if (!initialQ) return;
+    setParams(
+      (p) => {
+        p.delete("q");
+        return p;
+      },
+      { replace: true },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQ]);
 
   // `/queries?run=<id>` (a pinned question on the home page): replay it.
   const replayed = useRef<string | null>(null);
@@ -112,7 +126,7 @@ export default function Queries() {
       {error && <div className="error-banner">{error}</div>}
 
       <Card title={t("Poser une question")} subtitle={t("La réponse arrive au fil de l'eau et cite les fiches sur lesquelles elle s'appuie.")} style={{ marginBottom: 16 }}>
-        <StreamingAnswer defaultQuery={initialQ} />
+        <StreamingAnswer defaultQuery={initialQ} autoAsk />
       </Card>
 
       <div className="grid grid-2" style={{ alignItems: "start" }}>

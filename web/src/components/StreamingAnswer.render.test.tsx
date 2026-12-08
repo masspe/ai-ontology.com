@@ -62,6 +62,26 @@ describe("StreamingAnswer", () => {
     renderPage(<StreamingAnswer defaultQuery="renewals" />);
     expect(screen.getByPlaceholderText("Posez votre question…")).toHaveValue("renewals");
     expect(screen.getByRole("button", { name: "Poser la question" })).toBeEnabled();
+    expect(askStream).not.toHaveBeenCalled();
+  });
+
+  it("asks defaultQuery on arrival with autoAsk, each new value once, never a blank one", async () => {
+    const { finish } = captureHandlers();
+    const { rerender } = renderPage(<StreamingAnswer defaultQuery="renewals" autoAsk />);
+    await waitFor(() => expect(askStream).toHaveBeenCalledTimes(1));
+    expect(askStream.mock.calls[0]![0]).toEqual({ query: "renewals", history: [] });
+    expect(screen.getByText("renewals")).toHaveClass("turn-question");
+    finish();
+    // The page drops the value once asked, then a next one arrives.
+    rerender(<StreamingAnswer defaultQuery="" autoAsk />);
+    rerender(<StreamingAnswer defaultQuery="renewals" autoAsk />);
+    rerender(<StreamingAnswer defaultQuery="renewals" autoAsk />);
+    await waitFor(() => expect(askStream).toHaveBeenCalledTimes(2));
+    expect(askStream.mock.calls[1]![0]).toEqual({ query: "renewals", history: [] });
+    finish();
+    askStream.mockClear();
+    renderPage(<StreamingAnswer defaultQuery="  " autoAsk />);
+    expect(askStream).not.toHaveBeenCalled();
   });
 
   it("streams: shows the cursor while running, appends tokens, reports grounding and citations (max 12), then ends", async () => {

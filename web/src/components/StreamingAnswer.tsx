@@ -7,7 +7,7 @@
 // named. Threads are kept in the browser; a question that cited the same
 // sheets as an earlier thread is offered as « déjà demandé ».
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { askStream, type Subgraph, type Turn } from "../api";
 import { t } from "../lib/i18n";
 import { loadThreads, newThreadId, relatedTurns, saveThread, type Thread, type ThreadTurn } from "../lib/threads";
@@ -18,9 +18,11 @@ const links = (n: number) => (n > 1 ? t("{n} liens", { n }) : t("{n} lien", { n 
 
 interface Props {
   defaultQuery?: string;
+  /** Ask `defaultQuery` on arrival: a question typed on the home page is asked, not pasted. */
+  autoAsk?: boolean;
 }
 
-export default function StreamingAnswer({ defaultQuery = "" }: Props) {
+export default function StreamingAnswer({ defaultQuery = "", autoAsk = false }: Props) {
   const [query, setQuery] = useState(defaultQuery);
   const [threadId, setThreadId] = useState(() => newThreadId());
   const [turns, setTurns] = useState<ThreadTurn[]>([]);
@@ -49,8 +51,7 @@ export default function StreamingAnswer({ defaultQuery = "" }: Props) {
     setRetrieved(null);
   };
 
-  const run = async () => {
-    const question = query.trim();
+  const run = async (question = query.trim()) => {
     if (!question) return;
     let text = "";
     let failed = false;
@@ -101,6 +102,18 @@ export default function StreamingAnswer({ defaultQuery = "" }: Props) {
       setQuery(question);
     }
   };
+
+  // Each new value once (StrictMode mounts twice in development; the
+  // page drops the value from the address once asked, so the next one,
+  // even the same words, is asked again).
+  const autoAsked = useRef("");
+  useEffect(() => {
+    const q = defaultQuery.trim();
+    if (!autoAsk || autoAsked.current === q) return;
+    autoAsked.current = q;
+    if (q) void run(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoAsk, defaultQuery]);
 
   const restart = () => {
     setThreadId(newThreadId());
@@ -165,7 +178,7 @@ export default function StreamingAnswer({ defaultQuery = "" }: Props) {
         </div>
       </div>
       <div className="row">
-        <button className="btn-primary" onClick={run} disabled={streaming || !query.trim()}>
+        <button className="btn-primary" onClick={() => void run()} disabled={streaming || !query.trim()}>
           {streaming ? t("Réponse en cours…") : t("Poser la question")}
         </button>
         {turns.length > 0 && !streaming && (

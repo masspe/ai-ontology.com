@@ -20,13 +20,28 @@ vi.mock("../api", async () => {
   };
 });
 // The ask box streams through fetch; it has its own tests.
-vi.mock("../components/StreamingAnswer", () => ({
-  default: ({ defaultQuery }: { defaultQuery: string }) => (
-    <div data-testid="streaming-answer">{defaultQuery}</div>
-  ),
-}));
+vi.mock("../components/StreamingAnswer", async () => {
+  const { useState } = await import("react");
+  return {
+    default: ({ defaultQuery, autoAsk }: { defaultQuery: string; autoAsk?: boolean }) => {
+      // Like the real box: the value on arrival is the one asked.
+      const [q] = useState(defaultQuery);
+      return (
+        <div data-testid="streaming-answer" data-auto-ask={String(autoAsk)}>
+          {q}
+        </div>
+      );
+    },
+  };
+});
 
 import * as api from "../api";
+import { useLocation } from "react-router-dom";
+
+function LocationProbe() {
+  const loc = useLocation();
+  return <div data-testid="location">{loc.pathname + loc.search}</div>;
+}
 
 const mocked = api as unknown as {
   getQueries: ReturnType<typeof vi.fn>;
@@ -75,9 +90,18 @@ describe("Queries page", () => {
     expect(await screen.findByText(/Aucune question enregistrée/)).toBeInTheDocument();
   });
 
-  it("prefills the ask box from ?q=", async () => {
-    renderPage(<Queries />, { route: "/queries?q=hello%20graph" });
-    expect(await screen.findByTestId("streaming-answer")).toHaveTextContent("hello graph");
+  it("asks the question from ?q= on arrival, then drops it from the address", async () => {
+    renderPage(
+      <>
+        <Queries />
+        <LocationProbe />
+      </>,
+      { route: "/queries?q=hello%20graph&run=9" },
+    );
+    const box = await screen.findByTestId("streaming-answer");
+    expect(box).toHaveTextContent("hello graph");
+    expect(box).toHaveAttribute("data-auto-ask", "true");
+    expect(await screen.findByTestId("location")).toHaveTextContent("/queries?run=9");
   });
 
   it("saves a query only once both fields are filled, then clears and reloads", async () => {
