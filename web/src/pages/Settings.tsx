@@ -39,10 +39,10 @@ interface TestResult { ok: boolean; message: string; }
 
 type SettingsTab = "general" | "diagnostics" | "feedback";
 
-/** Embedding models each provider serves, first one preselected. */
+/** Embedding models each provider serves, the cheapest first: it is preselected. */
 const EMBEDDING_MODELS: Record<string, string[]> = {
   openai: ["text-embedding-3-small", "text-embedding-3-large"],
-  infomaniak: ["bge_multilingual_gemma2", "mini_lm_l12_v2"],
+  infomaniak: ["mini_lm_l12_v2", "bge_multilingual_gemma2"],
 };
 
 export default function Settings() {

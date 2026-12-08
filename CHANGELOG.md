@@ -8,7 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 - Importer › Documents no longer asks for a provider and a model: the document is read with the ones set in Réglages, the single place to choose them. The language hint stays.
-- Réglages › Vecteurs de recherche: the embedding model is a list of the models the provider serves (OpenAI: text-embedding-3-small, text-embedding-3-large; Infomaniak: bge_multilingual_gemma2, mini_lm_l12_v2), the first preselected when a provider is chosen; a model set by hand through the API stays selectable.
+- Réglages › Vecteurs de recherche: the embedding model is a list of the models the provider serves (OpenAI: text-embedding-3-small, text-embedding-3-large; Infomaniak: mini_lm_l12_v2, bge_multilingual_gemma2), the cheapest first and preselected when a provider is chosen; a model set by hand through the API stays selectable.
 
 ### Fixed
 - Importer › Documents: a sheet the assistant created on a closed type (one with a declared property list, as every type of the software model is) was refused with « property `source_file` is not allowed » and never reached the data, whatever the review said; the document and language stamps are reserved like `origin`. A property the model made up on such a type still fails that sheet, by name.

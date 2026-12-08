@@ -676,7 +676,7 @@ describe("LLM card — retrieval vectors", () => {
     const model = card.getByLabelText(/Modèle d'embeddings/);
     expect(model).toHaveValue("bge-m3");
     const names = Array.from((model as HTMLSelectElement).options).map((o) => o.value);
-    expect(names).toEqual(["bge-m3", "bge_multilingual_gemma2", "mini_lm_l12_v2"]);
+    expect(names).toEqual(["bge-m3", "mini_lm_l12_v2", "bge_multilingual_gemma2"]);
   });
 
   it("sends an empty model when the built-in vectors are chosen again", async () => {
