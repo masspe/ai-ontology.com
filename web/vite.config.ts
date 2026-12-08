@@ -49,6 +49,8 @@ const API_PATHS = [
   "/logs",
   "/docs",
   "/openapi",
+  // A regex: the prefix "/index" would also catch /index.html.
+  "^/index/",
 ];
 
 // A page load of an app route that is also an API path (`/sources`,
