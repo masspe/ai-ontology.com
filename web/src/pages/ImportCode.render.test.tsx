@@ -12,7 +12,7 @@ import { setLang } from "../lib/i18n";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
-  return { ...actual, codeImportInfo: vi.fn(), startCodeImport: vi.fn(), listJobs: vi.fn() };
+  return { ...actual, codeImportInfo: vi.fn(), startCodeImport: vi.fn(), listJobs: vi.fn(), scanCodeImport: vi.fn() };
 });
 import * as api from "../api";
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -89,6 +89,44 @@ describe("ImportCode page", () => {
     expect(rows[2]).toHaveTextContent("Aide");
     expect(rows[2]).toHaveTextContent("5 fichiers · 0 rattachés · 5 sans fiche");
     expect(screen.getByRole("button", { name: "Lancer l'import" })).toBeEnabled();
+  });
+
+  it("scans one folder into the four paths, lets the database names be fixed, and sends them", async () => {
+    m.scanCodeImport.mockResolvedValue({
+      xref_dir: "/corpus/erp/xref", xref_files: 6880, xref_roots: ["d:/vendor/app/erp", "d:/vendor/app/erp2"],
+      df: [{ path: "/corpus/erp/dumps/appdb201026.df", db: "appdb" }, { path: "/corpus/erp/dumps/secdefinition.df", db: "secdefinition" }],
+      abl_dir: "/corpus/erp/src", abl_files: 8351, docs_dir: "/corpus/erp/src/help/Doc/F", docs_files: 498, truncated: false,
+    });
+    m.startCodeImport.mockResolvedValue({ job: 7 });
+    renderPage(<ImportCode />);
+    await screen.findByText("Chemins sur le serveur, sous : /corpus");
+    const go = () => screen.getByRole("button", { name: "Analyser" });
+    expect(go()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Dossier du logiciel"), { target: { value: "/corpus/erp" } });
+    fireEvent.click(go());
+    expect(await screen.findByRole("status")).toHaveTextContent("6880 fichiers de références croisées · 2 dictionnaires (.df) · 8351 fichiers source · 498 pages d'aide");
+    expect(m.scanCodeImport).toHaveBeenCalledWith("/corpus/erp");
+    // The paths are filled; the proposed database name of a dump is fixed by hand.
+    expect(screen.getByLabelText("Dossier des références croisées (XREF)")).toHaveValue("/corpus/erp/xref");
+    expect(screen.getByLabelText(/PROPATH/)).toHaveValue("d:/vendor/app/erp, d:/vendor/app/erp2");
+    expect(screen.getByLabelText("Dossier de l'aide")).toHaveValue("/corpus/erp/src/help/Doc/F");
+    fireEvent.change(screen.getByLabelText("Base de secdefinition.df"), { target: { value: "sec" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lancer l'import" }));
+    expect(m.startCodeImport).toHaveBeenCalledWith({
+      xref_dir: "/corpus/erp/xref", xref_roots: ["d:/vendor/app/erp", "d:/vendor/app/erp2"],
+      df: [{ path: "/corpus/erp/dumps/appdb201026.df", db: "appdb" }, { path: "/corpus/erp/dumps/secdefinition.df", db: "sec" }],
+      abl_dir: "/corpus/erp/src",
+      docs: { dir: "/corpus/erp/src/help/Doc/F", concept_type: "Screen", key: "\\(([a-z]{2}\\d{3}[a-z0-9]*)\\)" },
+    });
+    // A folder with nothing recognised, a scan that stopped early, a refused scan.
+    m.scanCodeImport.mockResolvedValue({ xref_dir: "/x", xref_files: 3, xref_roots: [], df: [], abl_dir: null, abl_files: 0, docs_dir: null, docs_files: 0, truncated: true });
+    fireEvent.click(go());
+    expect(await screen.findByText(/Aucune racine de compilation reconnue/)).toBeInTheDocument();
+    expect(screen.getByText(/Dossier très grand/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Fichier .df")).toHaveValue("");
+    m.scanCodeImport.mockRejectedValue(new Error("/corpus/erp is outside the import roots"));
+    fireEvent.click(go());
+    expect(await screen.findByText(/outside the import roots/)).toHaveClass("error-banner");
   });
 
   it("follows an import already running when the page opens, and shows a failure", async () => {

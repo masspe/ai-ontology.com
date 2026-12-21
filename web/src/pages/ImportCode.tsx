@@ -12,7 +12,7 @@ import Card from "../components/Card";
 import PathField from "../components/PathField";
 import ThinBar from "../components/ThinBar";
 import { t } from "../lib/i18n";
-import { codeImportInfo, listJobs, startCodeImport, type CodeImportSpec, type Job } from "../api";
+import { codeImportInfo, listJobs, scanCodeImport, startCodeImport, type CodeImportScan, type CodeImportSpec, type Job } from "../api";
 
 const POLL_MS = 1_000;
 
@@ -41,6 +41,27 @@ export default function ImportCode() {
   const [docsType, setDocsType] = useState("Screen");
   const [docsKey, setDocsKey] = useState(DEFAULT_KEY);
   const [job, setJob] = useState<Job | null>(null);
+  // One folder: the scan fills the four paths; they stay editable under Avancé.
+  const [folder, setFolder] = useState("");
+  const [scan, setScan] = useState<CodeImportScan | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const analyse = async () => {
+    setError(null);
+    setScanning(true);
+    try {
+      const s = await scanCodeImport(folder.trim());
+      setScan(s);
+      setXref(s.xref_dir ?? "");
+      setPropath(s.xref_roots.join(", "));
+      setDf(s.df.length ? s.df.map((d) => ({ ...d })) : [{ path: "", db: "" }]);
+      setAbl(s.abl_dir ?? "");
+      setDocsDir(s.docs_dir ?? "");
+    } catch (e: unknown) {
+      setError(msg(e));
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const follow = (id: number) => setJob({ id, status: "running", progress: 0, log: [], message: "" } as unknown as Job);
   useEffect(() => {
@@ -106,6 +127,36 @@ export default function ImportCode() {
       {roots?.length === 0 && <div className="error-banner">{t("Aucun dossier d'import : démarrez le serveur avec --import-root <dossier>.")}</div>}
 
       <Card title={t("Quoi importer")} subtitle={roots?.length ? t("Chemins sur le serveur, sous : {roots}", { roots: roots.join(", ") }) : undefined} style={{ marginBottom: 16 }}>
+        <div className="field">
+          <span>{t("Dossier du logiciel")}</span>
+          <div style={{ display: "flex", gap: 8 }}>
+            <PathField style={{ flex: 1 }} aria-label={t("Dossier du logiciel")} value={folder} onChange={setFolder} placeholder="/corpus" />
+            <button type="button" className="btn-outline" disabled={!folder.trim() || scanning || !roots?.length} onClick={() => void analyse()}>
+              {scanning ? t("Analyse…") : t("Analyser")}
+            </button>
+          </div>
+          <p className="field-hint">{t("Collez le chemin du dossier qui contient le code (références croisées, dictionnaires .df, sources, aide) : l'analyse trouve chaque partie et remplit les chemins ci-dessous.")}</p>
+        </div>
+        {scan && (
+          <div className="info-banner" role="status" style={{ marginBottom: 12 }}>
+            <div>{t("{x} fichiers de références croisées · {d} dictionnaires (.df) · {a} fichiers source · {h} pages d'aide", { x: scan.xref_files, d: scan.df.length, a: scan.abl_files, h: scan.docs_files })}</div>
+            {scan.xref_files > 0 && scan.xref_roots.length === 0 && <div className="muted">{t("Aucune racine de compilation reconnue : les chemins des références croisées ne correspondent à aucun fichier source trouvé.")}</div>}
+            {scan.truncated && <div className="muted">{t("Dossier très grand : l'analyse s'est arrêtée avant la fin ; vérifiez les chemins sous Avancé.")}</div>}
+            {df.some((d) => d.path) && (
+              <div style={{ marginTop: 6 }}>
+                {t("Nom de la base pour chaque dictionnaire :")}
+                {df.map((d, i) => d.path && (
+                  <label key={d.path} style={{ display: "inline-flex", gap: 6, alignItems: "center", marginLeft: 10 }}>
+                    <code>{d.path.split(/[\\/]/).pop()}</code>
+                    <input style={{ width: "10ch" }} aria-label={t("Base de {file}", { file: d.path.split(/[\\/]/).pop() ?? "" })} value={d.db} onChange={(e) => setDump(i, { db: e.target.value })} />
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <details open={!scan}>
+          <summary className="muted" style={{ cursor: "pointer", marginBottom: 8 }}>{t("Avancé : les chemins un par un")}</summary>
         <div className="grid grid-2" style={{ gap: 12 }}>
           <label className="field">
             <span>{t("Dossier des références croisées (XREF)")}</span>
@@ -147,6 +198,7 @@ export default function ImportCode() {
             <input value={docsKey} onChange={(e) => setDocsKey(e.target.value)} placeholder={DEFAULT_KEY} />
           </label>
         </div>
+        </details>
         <button className="btn-primary" disabled={empty || running || !roots?.length} onClick={() => void start()}>
           {running ? t("En cours…") : t("Lancer l'import")}
         </button>

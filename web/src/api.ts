@@ -893,6 +893,19 @@ export interface CodeImportSpec {
 }
 /** The folders the server may import from, and the import running if one is. */
 export const codeImportInfo = () => http<{ roots: string[]; running: number | null }>("/imports/code");
+/** One folder looked at: what it holds for each step of the code import. */
+export interface CodeImportScan {
+  xref_dir: string | null;
+  xref_files: number;
+  xref_roots: string[];
+  df: { path: string; db: string }[];
+  abl_dir: string | null;
+  abl_files: number;
+  docs_dir: string | null;
+  docs_files: number;
+  truncated: boolean;
+}
+export const scanCodeImport = (path: string) => http<CodeImportScan>(`/imports/scan?path=${encodeURIComponent(path)}`);
 export const startCodeImport = (spec: CodeImportSpec) => http<{ job: number }>("/imports/code", jsonInit("POST", spec));
 /** One folder of the import roots as the path picker shows it. */
 export interface Browse {

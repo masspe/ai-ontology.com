@@ -179,6 +179,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Importer › Code d'un logiciel takes **one folder**: « Analyser » (`GET
+  /imports/scan?path=`) looks at it once and finds the cross-reference
+  files, the `.df` dictionaries (a database name proposed from each file
+  name, to check), the sources and the help pages by convention, reads the
+  compile roots back from the cross-references against the sources found,
+  and fills the four paths; they stay editable under « Avancé ». The
+  document type and key keep their defaults there.
 - Fiches: the list scrolls instead of paging — 200 sheets per load, the
   next 200 as the list nears its end (or on *Charger 200 fiches de
   plus*), in a box the height of the old page; the selection spans

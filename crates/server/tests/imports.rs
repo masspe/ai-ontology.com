@@ -342,6 +342,76 @@ async fn the_picker_browses_the_roots_and_nothing_outside() {
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
 
+/// One folder scanned: the four steps found by convention, the dumps
+/// with a database name proposed, the compile roots read back from the
+/// cross-references against the sources found.
+#[tokio::test]
+async fn one_folder_is_scanned_into_the_four_steps() {
+    let w = world("scan", vec![std::env::temp_dir()]).await;
+    // The source the fixture's cross-reference names, under the sources.
+    let cls = w.root.join("abl/net/pr/gui");
+    std::fs::create_dir_all(&cls).unwrap();
+    std::fs::write(
+        cls.join("schedule.cls"),
+        "CLASS Net.pr.Gui.Schedule: END CLASS.",
+    )
+    .unwrap();
+    std::fs::write(w.root.join("msec_definition.df"), "").unwrap();
+    let uri = format!("/imports/scan?path={}", enc(&w.root.to_string_lossy()));
+    let (st, v) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["xref_dir"].as_str().unwrap().ends_with("xref"), "{v}");
+    assert!(v["xref_files"].as_u64().unwrap() >= 5, "{v}");
+    assert_eq!(v["xref_roots"], json!(["d:/vendor/app/erp2"]), "{v}");
+    assert!(v["abl_dir"].as_str().unwrap().ends_with("abl"), "{v}");
+    assert!(v["abl_files"].as_u64().unwrap() >= 1);
+    assert!(v["docs_dir"].as_str().unwrap().ends_with("docs"), "{v}");
+    assert!(v["docs_files"].as_u64().unwrap() >= 1);
+    let dfs: Vec<(String, String)> = v["df"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["path"]
+                    .as_str()
+                    .unwrap()
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap()
+                    .to_string(),
+                d["db"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        dfs,
+        [
+            ("appdb.df".to_string(), "appdb".to_string()),
+            ("msec_definition.df".to_string(), "msec".to_string())
+        ]
+    );
+    assert_eq!(v["truncated"], false);
+    // A file, outside the roots, no administrator: refused.
+    let uri = format!(
+        "/imports/scan?path={}",
+        enc(&w.root.join("appdb.df").to_string_lossy())
+    );
+    let (st, _) = call(&w.app, "GET", &uri, Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = call(&w.app, "GET", "/imports/scan?path=x", Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = call(
+        &w.app,
+        "GET",
+        &format!("/imports/scan?path={}", enc(&w.root.to_string_lossy())),
+        None,
+        None,
+    )
+    .await;
+    assert_ne!(st, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn only_administrators_and_one_at_a_time() {
     let w = world("auth", vec![std::env::temp_dir()]).await;

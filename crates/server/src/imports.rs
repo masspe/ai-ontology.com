@@ -256,6 +256,179 @@ async fn browse(
     })))
 }
 
+/// Entries a scan reads at most: a corpus is big, a scan is a look.
+const SCAN_CAP: usize = 300_000;
+
+/// What one folder holds for the import, found by convention: the
+/// cross-reference files, the dumps, the sources, the help pages — so one
+/// path is enough and the four are filled for the person to check.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct Scan {
+    pub xref_dir: Option<String>,
+    pub xref_files: usize,
+    /// The compile roots the cross-references name, found by matching
+    /// their absolute paths against the sources found.
+    pub xref_roots: Vec<String>,
+    pub df: Vec<ScanDf>,
+    pub abl_dir: Option<String>,
+    pub abl_files: usize,
+    pub docs_dir: Option<String>,
+    pub docs_files: usize,
+    /// The folder held more than the scan reads.
+    pub truncated: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ScanDf {
+    pub path: String,
+    /// A proposal from the file name (its leading letters), to check.
+    pub db: String,
+}
+
+/// The deepest folder every path is under.
+fn common_dir(paths: &[PathBuf]) -> Option<PathBuf> {
+    let mut it = paths.iter();
+    let mut common: Vec<_> = it.next()?.parent()?.components().collect();
+    for p in it {
+        let comps: Vec<_> = p.parent()?.components().collect();
+        let n = common
+            .iter()
+            .zip(&comps)
+            .take_while(|(a, b)| a == b)
+            .count();
+        common.truncate(n);
+    }
+    Some(common.iter().collect())
+}
+
+/// The compile roots: for each absolute path a cross-reference names, the
+/// longest tail that exists under `abl_dir` is the source's own path and
+/// what precedes it is a root.
+fn roots_from(xrefs: &[PathBuf], abl_dir: &Path) -> Vec<String> {
+    let mut roots: Vec<String> = Vec::new();
+    for x in xrefs.iter().take(10) {
+        let Ok(f) = ontology_io::parse_xref_file(x, &[]) else {
+            continue;
+        };
+        for p in std::iter::once(&f.program).chain(f.includes.iter()) {
+            let absolute = p.contains(':') || p.starts_with('/');
+            if !absolute {
+                continue;
+            }
+            let comps: Vec<&str> = p.split('/').filter(|c| !c.is_empty()).collect();
+            for k in (1..comps.len()).rev() {
+                let tail = comps[comps.len() - k..].join("/");
+                if abl_dir.join(&tail).is_file() {
+                    let root = p[..p.len() - tail.len()].trim_end_matches('/').to_string();
+                    if !roots.contains(&root) {
+                        roots.push(root);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    roots
+}
+
+fn scan_dir(dir: &Path) -> Scan {
+    let mut xrefs = Vec::new();
+    let mut dfs = Vec::new();
+    let mut abl = Vec::new();
+    let mut htm: std::collections::BTreeMap<PathBuf, usize> = Default::default();
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    let mut truncated = false;
+    'walk: while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.filter_map(Result::ok) {
+            seen += 1;
+            if seen > SCAN_CAP {
+                truncated = true;
+                break 'walk;
+            }
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                if !name.starts_with('.') && !["node_modules", "target"].contains(&name.as_str()) {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if name.ends_with(".xref.xml") {
+                xrefs.push(p);
+            } else if let Some(ext) = name.rsplit('.').next().filter(|_| name.contains('.')) {
+                match ext {
+                    "df" => dfs.push(p),
+                    "p" | "w" | "i" | "cls" => abl.push(p),
+                    "htm" | "html" => {
+                        if let Some(parent) = p.parent() {
+                            *htm.entry(parent.to_path_buf()).or_default() += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    xrefs.sort();
+    dfs.sort();
+    abl.sort();
+    let abl_dir = common_dir(&abl);
+    let (docs_dir, docs_files) = htm
+        .iter()
+        .max_by_key(|(_, n)| **n)
+        .map(|(d, n)| (Some(shown(d)), *n))
+        .unwrap_or((None, 0));
+    Scan {
+        xref_dir: common_dir(&xrefs).map(|d| shown(&d)),
+        xref_files: xrefs.len(),
+        xref_roots: abl_dir
+            .as_deref()
+            .map(|a| roots_from(&xrefs, a))
+            .unwrap_or_default(),
+        df: dfs
+            .iter()
+            .map(|p| ScanDf {
+                path: shown(p),
+                db: p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphabetic())
+                    .collect::<String>()
+                    .to_lowercase(),
+            })
+            .collect(),
+        abl_dir: abl_dir.map(|d| shown(&d)),
+        abl_files: abl.len(),
+        docs_dir,
+        docs_files,
+        truncated,
+    }
+}
+
+/// `GET /imports/scan?path=` — one folder looked at: what it holds for
+/// each step, by convention, for the form to fill. Under the roots only.
+async fn scan(
+    State(s): State<AppState>,
+    ctx: Option<Extension<AuthContext>>,
+    Query(q): Query<Browse>,
+) -> Result<Json<Scan>, ApiError> {
+    admin_only(&ctx)?;
+    let dir = under_roots(&s.import_roots, Path::new(&q.path))?;
+    if !dir.is_dir() {
+        return Err(ApiError::BadRequest(format!("{} is not a folder", q.path)));
+    }
+    let found = tokio::task::spawn_blocking(move || scan_dir(&dir))
+        .await
+        .map_err(|e| ApiError::Store(e.to_string()))?;
+    Ok(Json(found))
+}
+
 /// The roots the server reads from, and the import running if one is.
 async fn info(
     State(s): State<AppState>,
@@ -391,5 +564,6 @@ pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/imports/code", get(info).post(start))
         .route("/imports/browse", get(browse))
+        .route("/imports/scan", get(scan))
         .with_state(state)
 }
