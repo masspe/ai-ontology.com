@@ -44,7 +44,7 @@ memmap2 = "0.9"
 regex = "1"
 crc32c = "0.6"
 proptest = "1"
-postcard = { version = "1.1", features = ["alloc"] }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 memory-stats = "1"
 windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation"] }
 criterion = { version = "0.5", default-features = false }

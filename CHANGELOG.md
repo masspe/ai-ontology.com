@@ -451,6 +451,11 @@ All notable changes to this project are listed here. The format follows
 
 ### Security
 
+- postcard without its default `heapless` feature (RUSTSEC-2026-0574 to
+  -0582 on heapless 0.7, RUSTSEC-2023-0089 on atomic-polyfill — the store
+  only serialises to a `Vec`), rustix 1.1.6 (RUSTSEC-2026-0486), vite
+  8.4.5 (GHSA-p4f5-76q4-ffq7, the development server) and semver
+  (GHSA-rfgr-cjwv-66j6).
 - The host policy of data sources judged an IPv4 address written as IPv6
   (`::ffff:169.254.169.254`, the NAT64 prefix) as public; it is now
   judged as the IPv4 address it is, and the carrier-NAT range, `0.0.0.0/8`,
