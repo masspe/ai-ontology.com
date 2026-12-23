@@ -2126,8 +2126,10 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 .gv-canvas .react-flow__controls { box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12); border-radius: var(--radius-sm); overflow: hidden; }
 .gv-canvas .react-flow__controls-button { border-bottom: 1px solid var(--border); width: 26px; height: 26px; }
 .gv-canvas .react-flow__minimap { border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12); }
-.gv-canvas .react-flow__edge.animated path { stroke-dasharray: 6; animation: gv-dash 0.6s linear infinite; }
-@keyframes gv-dash { to { stroke-dashoffset: -12; } }
+/* Selection is a class, never a rebuilt style: a node's colour is its `color`. */
+.gv-canvas .react-flow__node.gv-selected { outline: 3px solid currentColor; outline-offset: 2px; }
+.gv-canvas .react-flow__node.gv-dim { opacity: 0.2; }
+.gv-canvas .react-flow__edge.gv-dim { opacity: 0.35; }
 
 /* ---- Properties: review chips + details table -------------------------- */
 .prop-chips { display: flex; flex-wrap: wrap; gap: 4px; max-width: 320px; }

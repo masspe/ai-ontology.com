@@ -10,7 +10,7 @@ import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderPage } from "../test/render";
-import GraphCanvas, { EDGE_LABEL_MAX, type GraphCanvasHandle } from "./GraphCanvas";
+import GraphCanvas, { EDGE_DRAW_MAX, EDGE_LABEL_MAX, HUB_LINKS, type GraphCanvasHandle } from "./GraphCanvas";
 import type { Subgraph } from "../api";
 
 const subgraph: Subgraph = {
@@ -86,6 +86,16 @@ afterEach(() => {
   delete (SVGElement.prototype as unknown as { getBBox?: unknown }).getBBox;
 });
 
+/**
+ * React Flow draws only what is inside the viewport (`onlyRenderVisibleElements`);
+ * a wide layout under jsdom would leave its far nodes unmeasured and their
+ * links undrawn. A huge pane keeps every node of a big fixture on screen.
+ */
+function widePane(): void {
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100_000 });
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 100_000 });
+}
+
 describe("GraphCanvas", () => {
   it("shows the empty state without a subgraph or without concepts", () => {
     const { rerender } = renderPage(<GraphCanvas subgraph={null} />);
@@ -124,7 +134,7 @@ describe("GraphCanvas", () => {
     }));
     render(<GraphCanvas subgraph={{ concepts, relations }} />);
     await screen.findByTestId("rf__edge-r1");
-    expect(screen.getByText("n1")).toBeInTheDocument();
+    expect(screen.getByText(`n1 +${EDGE_LABEL_MAX + 1 - HUB_LINKS}`)).toBeInTheDocument();
     expect(screen.queryByText("linked")).toBeNull();
   });
 
@@ -169,59 +179,111 @@ describe("GraphCanvas", () => {
     }).not.toThrow();
   });
 
-  it("emphasises the selected node and its edges", async () => {
+  it("emphasises the selected node and its edges by class, keeping the others' identity", async () => {
     const { rerender } = render(<GraphCanvas subgraph={subgraph} selectedNodeId={null} />);
     await screen.findByTestId("rf__edge-r10");
+    expect(node(1)).not.toHaveClass("gv-selected");
     expect(node(1).style.border.startsWith("1.5px")).toBe(true);
-    expect(node(1).style.boxShadow).toBe("none");
     // No focus: every edge is grey and static.
-    expect(edge(10)).not.toHaveClass("animated");
+    expect(edge(10)).not.toHaveClass("gv-focus");
     expect(edgePath(10).style.stroke).toBe(GREY);
+    const untouchedBefore = node(4);
     rerender(<GraphCanvas subgraph={subgraph} selectedNodeId="1" />);
-    expect(node(1).style.border.startsWith("2.5px")).toBe(true);
-    expect(node(1).style.boxShadow).not.toBe("none");
-    // The nodes are re-measured on a microtask; the edges come back after it.
-    // The selected node's edges take its colour and animate; others do not.
-    expect(await screen.findByTestId("rf__edge-r10")).toHaveClass("animated");
+    expect(node(1)).toHaveClass("gv-selected");
+    // The border is static: the emphasis is an outline from the stylesheet.
+    expect(node(1).style.border.startsWith("1.5px")).toBe(true);
+    expect(node(1).style.boxShadow).toBe("");
+    // The selected node's edges take its colour; others stay grey, nothing animates.
+    expect(await screen.findByTestId("rf__edge-r10")).toHaveClass("gv-focus");
     expect(edgePath(10).style.stroke).toBe(BLUE);
-    expect(edge(12)).not.toHaveClass("animated");
+    expect(edge(12)).not.toHaveClass("gv-focus");
     expect(edgePath(12).style.stroke).toBe(GREY);
+    expect(document.querySelector(".animated")).toBeNull();
+    // A node outside the change keeps its DOM element: it was not re-rendered.
+    expect(node(4)).toBe(untouchedBefore);
   });
 
   it("dims everything outside the focus set when highlightPaths is on", async () => {
     render(<GraphCanvas subgraph={subgraph} highlightPaths selectedNodeId="4" />);
     await screen.findByTestId("rf__edge-r10");
     // 4 (Geneva) is linked to 2 (ACME) only: 1 and 3 are dimmed.
-    expect(node(4).style.opacity).toBe("1");
-    expect(node(2).style.opacity).toBe("1");
-    expect(node(1).style.opacity).toBe("0.2");
-    expect(node(3).style.opacity).toBe("0.2");
+    expect(node(4)).not.toHaveClass("gv-dim");
+    expect(node(2)).not.toHaveClass("gv-dim");
+    expect(node(1)).toHaveClass("gv-dim");
+    expect(node(3)).toHaveClass("gv-dim");
     // Same for edges: 2→4 stays sharp, 1→2 and 1→3 fade to the dim grey.
-    expect(edgePath(12).style.opacity).toBe("1");
-    expect(edgePath(10).style.opacity).toBe("0.35");
+    expect(edge(12)).not.toHaveClass("gv-dim");
+    expect(edge(10)).toHaveClass("gv-dim");
     expect(edgePath(10).style.stroke).toBe(DIM);
   });
 
-  it("uses the hovered node as the focus when nothing is selected", async () => {
+  it("changes nothing on hover: no node is restyled, no element re-rendered", async () => {
     render(<GraphCanvas subgraph={subgraph} highlightPaths />);
     await screen.findByTestId("rf__node-1");
-    // No focus yet: nothing dimmed.
-    expect(node(4).style.opacity).toBe("1");
+    const before = subgraph.concepts.map((c) => node(c.id));
     fireEvent.mouseEnter(node(1));
-    // Hovering 1 (Alice) keeps 2 and 3, dims 4.
-    expect(node(1).style.border.startsWith("2px")).toBe(true);
-    expect(node(1).style.boxShadow).not.toBe("none");
-    expect(node(4).style.opacity).toBe("0.2");
-    expect(node(2).style.opacity).toBe("1");
+    for (const c of subgraph.concepts) {
+      expect(node(c.id)).not.toHaveClass("gv-dim");
+      expect(node(c.id)).not.toHaveClass("gv-selected");
+    }
     fireEvent.mouseLeave(node(1));
-    expect(node(4).style.opacity).toBe("1");
-    expect(node(1).style.border.startsWith("1.5px")).toBe(true);
+    expect(subgraph.concepts.map((c) => node(c.id))).toEqual(before);
   });
 
   it("does not dim anything when highlightPaths is off, even with a selection", async () => {
     render(<GraphCanvas subgraph={subgraph} highlightPaths={false} selectedNodeId="4" />);
     await screen.findByTestId("rf__node-1");
-    for (const c of subgraph.concepts) expect(node(c.id).style.opacity).toBe("1");
+    for (const c of subgraph.concepts) expect(node(c.id)).not.toHaveClass("gv-dim");
+    expect(edge(10)).not.toHaveClass("gv-dim");
+  });
+
+  it("folds a hub past HUB_LINKS links and unfolds it while it is selected", async () => {
+    const extra = HUB_LINKS + 5;
+    const concepts = [{ id: 1, concept_type: "T", name: "hub" }, ...Array.from({ length: extra }, (_, i) => ({ id: i + 2, concept_type: "T", name: `n${i + 2}` }))];
+    const relations = Array.from({ length: extra }, (_, i) => ({ id: i + 1, relation_type: "l", source: 1, target: i + 2 }));
+    const sg = { concepts, relations };
+    widePane();
+    const { rerender } = render(<GraphCanvas subgraph={sg} />);
+    const edgeCount = () => document.querySelectorAll(".react-flow__edge").length;
+    await waitFor(() => expect(edgeCount()).toBe(HUB_LINKS));
+    expect(screen.getByText("hub +5")).toBeInTheDocument();
+    // The leaf at the far end keeps its node; only its link is folded.
+    expect(node(extra + 1)).toBeInTheDocument();
+    expect(screen.queryByTestId(`rf__edge-r${extra}`)).toBeNull();
+    rerender(<GraphCanvas subgraph={sg} selectedNodeId="1" />);
+    await waitFor(() => {
+      expect(edgeCount()).toBe(extra);
+      expect(edge(extra)).toHaveClass("gv-focus");
+    });
+    expect(screen.getByText("hub")).toBeInTheDocument();
+    // Selecting a leaf shows its one folded link too, on top of the hub's visible ones.
+    rerender(<GraphCanvas subgraph={sg} selectedNodeId={String(extra + 1)} />);
+    await waitFor(() => {
+      expect(edgeCount()).toBe(HUB_LINKS + 1);
+      expect(edge(extra)).toHaveClass("gv-focus");
+    });
+  });
+
+  it("draws at most EDGE_DRAW_MAX links, the selected node's first", async () => {
+    // Two ranks fully connected: 20 × 16 = 320 links, no node past HUB_LINKS.
+    const L = 20;
+    const R = 16;
+    const concepts = Array.from({ length: L + R }, (_, i) => ({ id: i + 1, concept_type: "T", name: `n${i + 1}` }));
+    const relations: Subgraph["relations"] = [];
+    for (let i = 0; i < L; i++) for (let j = 0; j < R; j++) relations.push({ id: i * R + j + 1, relation_type: "l", source: i + 1, target: L + j + 1 });
+    expect(relations.length).toBeGreaterThan(EDGE_DRAW_MAX);
+    const sg = { concepts, relations };
+    widePane();
+    const { rerender } = render(<GraphCanvas subgraph={sg} />);
+    const edgeCount = () => document.querySelectorAll(".react-flow__edge").length;
+    await waitFor(() => expect(edgeCount()).toBe(EDGE_DRAW_MAX));
+    // The last left node's links are beyond the cap until that node is selected.
+    expect(screen.queryByTestId(`rf__edge-r${L * R}`)).toBeNull();
+    rerender(<GraphCanvas subgraph={sg} selectedNodeId={String(L)} />);
+    await waitFor(() => {
+      expect(edge(L * R)).toHaveClass("gv-focus");
+      expect(edgeCount()).toBe(EDGE_DRAW_MAX);
+    });
   });
 
   it("re-lays the graph out when the direction changes", async () => {

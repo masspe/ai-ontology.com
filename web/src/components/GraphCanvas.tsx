@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Mediasoft & Cie S.A.
 
 import { Link } from "react-router-dom";
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import ReactFlow, {
   Background,
   Controls,
@@ -48,7 +48,11 @@ interface Props {
 const NODE_W = 160;
 const NODE_H = 40;
 /** Past this many links the labels are noise and cost a text box each. */
-export const EDGE_LABEL_MAX = 300;
+export const EDGE_LABEL_MAX = 100;
+/** Links drawn at most; the server sends the strongest first. */
+export const EDGE_DRAW_MAX = 300;
+/** A node with more links is a hub: it shows this many until selected. */
+export const HUB_LINKS = 20;
 const DEFAULT_PALETTE = ["#0A9FAE", "#C83F38", "#3470CC", "#C97C0E", "#8C3DA3", "#4C8C27", "#B8408C", "#B05A1C"];
 
 /** Node styling inputs that do not move nodes around. */
@@ -58,6 +62,8 @@ interface NodeMeta {
   type: string;
   stroke: string;
   fill: string;
+  /** Links folded away while the node is not selected. */
+  hidden: number;
 }
 
 export function layoutGraph(nodes: Node[], edges: Edge[], dir: LayoutDir): Node[] {
@@ -98,14 +104,18 @@ function CanvasInner({
   apiRef,
 }: Props & { apiRef: React.MutableRefObject<GraphCanvasHandle | null> }) {
   const rf = useReactFlow();
-  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  // 1. Layout — only when the data or the direction changes. Selection and
-  //    hover must never re-run dagre, or every click would reshuffle the
-  //    canvas and reset the viewport.
-  const { layoutNodes, baseEdges, metaById } = useMemo(() => {
+  // 1. Layout and static styling — only when the data, the direction or the
+  //    colours change. A selection must never re-run dagre (the canvas would
+  //    reshuffle) nor rebuild every node: React Flow re-renders exactly the
+  //    objects whose identity changes, so the effects below replace only
+  //    those. Hover changes nothing at all: 250 sheets restyled on every
+  //    mouse move is what froze the page.
+  const { baseNodes, allEdges, metaById, hiddenEdgeIds } = useMemo(() => {
+    const metaById = new Map<string, NodeMeta>();
+    const hiddenEdgeIds = new Set<string>();
     if (!subgraph) {
-      return { layoutNodes: [] as Node[], baseEdges: [] as Edge[], metaById: new Map<string, NodeMeta>() };
+      return { baseNodes: [] as Node[], allEdges: [] as Edge[], metaById, hiddenEdgeIds };
     }
     const fallback: Record<string, string> = {};
     let idx = 0;
@@ -113,122 +123,151 @@ function CanvasInner({
       if (conceptTypeColors && conceptTypeColors[t]) return conceptTypeColors[t]!;
       return (fallback[t] ??= DEFAULT_PALETTE[idx++ % DEFAULT_PALETTE.length]!);
     };
-    const metaById = new Map<string, NodeMeta>();
+    const quiet = cssVar("--border-strong", "#b9c0c9");
+    // A hub keeps its first HUB_LINKS links on screen (the server sends the
+    // strongest first); the rest are drawn only while the hub is selected.
+    const degree = new Map<string, number>();
+    const hiddenBy = new Map<string, number>();
+    const es: Edge[] = subgraph.relations.map((r) => {
+      const source = String(r.source);
+      const target = String(r.target);
+      const id = `r${r.id}`;
+      for (const end of [source, target]) {
+        const d = (degree.get(end) ?? 0) + 1;
+        degree.set(end, d);
+        if (d > HUB_LINKS) {
+          hiddenEdgeIds.add(id);
+          hiddenBy.set(end, (hiddenBy.get(end) ?? 0) + 1);
+        }
+      }
+      return {
+        id,
+        source,
+        target,
+        label: r.relation_type,
+        type: "smoothstep",
+        className: "gv-edge",
+        labelBgStyle: { fill: cssVar("--panel", "#ffffff"), fillOpacity: 0.95 },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: quiet },
+        style: { stroke: quiet, strokeWidth: 1.4 },
+      };
+    });
     const ns: Node[] = subgraph.concepts.map((c) => {
       const id = String(c.id);
       const stroke = colorOf(c.concept_type);
-      metaById.set(id, { id, name: c.name, type: c.concept_type, stroke, fill: softFill(stroke) });
-      return { id, position: { x: 0, y: 0 }, data: { label: c.name } };
+      const fill = softFill(stroke);
+      metaById.set(id, { id, name: c.name, type: c.concept_type, stroke, fill, hidden: hiddenBy.get(id) ?? 0 });
+      return {
+        id,
+        position: { x: 0, y: 0 },
+        data: { label: "" },
+        className: "gv-node",
+        style: {
+          background: fill,
+          border: `1.5px solid ${stroke}`,
+          borderRadius: 999,
+          padding: "6px 14px",
+          fontSize: 12,
+          fontWeight: 600,
+          color: stroke,
+          width: NODE_W,
+          height: NODE_H,
+          textAlign: "center" as const,
+          cursor: "pointer",
+        },
+      };
     });
-    const es: Edge[] = subgraph.relations.map((r) => ({
-      id: `r${r.id}`,
-      source: String(r.source),
-      target: String(r.target),
-      label: r.relation_type,
-    }));
-    return { layoutNodes: layoutGraph(ns, es, layoutDir), baseEdges: es, metaById };
+    return { baseNodes: layoutGraph(ns, es, layoutDir), allEdges: es, metaById, hiddenEdgeIds };
   }, [subgraph, layoutDir, conceptTypeColors]);
 
-  // 2. Focus set: the selected node and its neighbours, or — with nothing
-  //    selected — the hovered node and its neighbours.
-  const focusId = selectedNodeId ?? hoveredId;
+  // 2. Focus set: the selected node and its neighbours.
+  const focusId = selectedNodeId;
   const neighbors = useMemo(() => {
     const set = new Set<string>();
     if (!focusId) return set;
-    for (const e of baseEdges) {
+    for (const e of allEdges) {
       if (e.source === focusId) set.add(e.target);
       if (e.target === focusId) set.add(e.source);
     }
     set.add(focusId);
     return set;
-  }, [baseEdges, focusId]);
+  }, [allEdges, focusId]);
 
-  // 3. Styling — cheap, runs on every selection/hover change.
-  const styledNodes = useMemo<Node[]>(
-    () =>
-      layoutNodes.map((n) => {
-        const m = metaById.get(n.id)!;
-        const isSelected = selectedNodeId === n.id;
-        const isHovered = hoveredId === n.id;
-        const dim = highlightPaths && focusId != null && !neighbors.has(n.id);
-        return {
-          ...n,
-          data: { label: showLabels ? m.name : "" },
-          className: "gv-node",
-          style: {
-            background: m.fill,
-            border: `${isSelected ? 2.5 : isHovered ? 2 : 1.5}px solid ${m.stroke}`,
-            borderRadius: 999,
-            padding: "6px 14px",
-            fontSize: 12,
-            fontWeight: 600,
-            color: m.stroke,
-            width: NODE_W,
-            height: NODE_H,
-            textAlign: "center" as const,
-            boxShadow: isSelected ? `0 0 0 4px ${m.fill}, 0 6px 16px rgba(15, 23, 42, 0.18)` : isHovered ? `0 0 0 3px ${m.fill}` : "none",
-            opacity: dim ? 0.2 : 1,
-            transition: "opacity 0.15s, box-shadow 0.15s",
-            cursor: "pointer",
-          },
-        };
-      }),
-    [layoutNodes, metaById, selectedNodeId, hoveredId, focusId, neighbors, highlightPaths, showLabels]
+  const [nodes, setNodes, onNodesChange] = useNodesState(baseNodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+
+  // 3. Selection: a class and a label. Returns the same object when nothing
+  //    changes, so React Flow re-renders only the nodes that did.
+  const decorate = useCallback(
+    (n: Node): Node => {
+      const m = metaById.get(n.id);
+      if (!m) return n;
+      const selected = n.id === focusId;
+      const dim = highlightPaths && focusId != null && !neighbors.has(n.id);
+      const label = !showLabels ? "" : selected || m.hidden === 0 ? m.name : `${m.name} +${m.hidden}`;
+      const className = `gv-node${selected ? " gv-selected" : ""}${dim ? " gv-dim" : ""}`;
+      return n.className === className && n.data.label === label ? n : { ...n, className, data: { label } };
+    },
+    [metaById, focusId, neighbors, highlightPaths, showLabels],
   );
 
-  const edgeLabels = showLabels && baseEdges.length <= EDGE_LABEL_MAX;
-  const styledEdges = useMemo<Edge[]>(
-    () =>
-      baseEdges.map((e) => {
-        const touchesFocus = focusId != null && (e.source === focusId || e.target === focusId);
-        const dim = highlightPaths && focusId != null && !touchesFocus;
-        const quiet = cssVar("--border-strong", "#b9c0c9");
-        const dimmed = cssVar("--border", "#d8dce2");
-        const accent = touchesFocus ? metaById.get(focusId!)?.stroke ?? quiet : quiet;
+  // New layout: take the computed positions and fit the viewport. `rf` is
+  // read through a ref: its identity changes once the viewport initialises,
+  // and that must not reset the nodes.
+  const rfRef = useRef(rf);
+  rfRef.current = rf;
+  useEffect(() => {
+    setNodes(baseNodes.map(decorate));
+    const id = window.setTimeout(() => rfRef.current.fitView({ padding: 0.15, duration: 250 }), 30);
+    return () => window.clearTimeout(id);
+    // Only the layout is a trigger here; a selection change is applied below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseNodes, setNodes]);
+
+  // Selection change only: keep whatever positions the user dragged nodes to.
+  useEffect(() => {
+    setNodes((prev) => prev.map(decorate));
+  }, [decorate, setNodes]);
+
+  // 4. Edges drawn: the selected node's links always, then the rest minus
+  //    the folded ones, EDGE_DRAW_MAX at most. Same identity rule.
+  useEffect(() => {
+    const touching: Edge[] = [];
+    const rest: Edge[] = [];
+    for (const e of allEdges) {
+      if (focusId != null && (e.source === focusId || e.target === focusId)) touching.push(e);
+      else if (!hiddenEdgeIds.has(e.id)) rest.push(e);
+    }
+    const drawn = touching.concat(rest.slice(0, Math.max(0, EDGE_DRAW_MAX - touching.length)));
+    const focusSet = new Set(touching.map((e) => e.id));
+    const accent = focusId != null ? metaById.get(focusId)?.stroke : undefined;
+    const quiet = cssVar("--border-strong", "#b9c0c9");
+    const dimmed = cssVar("--border", "#d8dce2");
+    const muted = cssVar("--muted", "#5b6470");
+    const labels = showLabels && allEdges.length <= EDGE_LABEL_MAX;
+    setEdges((prev) => {
+      const old = new Map(prev.map((e) => [e.id, e] as const));
+      return drawn.map((e) => {
+        const focus = focusSet.has(e.id);
+        const dim = highlightPaths && focusId != null && !focus;
+        const stroke = focus ? (accent ?? quiet) : dim ? dimmed : quiet;
+        const label = labels ? e.label : undefined;
+        const className = `gv-edge${focus ? " gv-focus" : ""}${dim ? " gv-dim" : ""}`;
+        const o = old.get(e.id);
+        if (o && o.className === className && o.label === label && o.style?.stroke === stroke) return o;
         return {
           ...e,
-          type: "smoothstep",
-          animated: touchesFocus && selectedNodeId != null,
-          label: edgeLabels ? e.label : undefined,
-          labelStyle: { fontSize: 10, fill: touchesFocus ? accent : cssVar("--muted", "#5b6470"), fontWeight: 600 },
-          labelBgStyle: { fill: cssVar("--panel", "#ffffff"), fillOpacity: dim ? 0.3 : 0.95 },
-          labelBgPadding: [4, 2] as [number, number],
-          labelBgBorderRadius: 4,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: dim ? dimmed : accent },
-          style: {
-            stroke: dim ? dimmed : accent,
-            strokeWidth: touchesFocus ? 2.2 : 1.4,
-            opacity: dim ? 0.35 : 1,
-            transition: "opacity 0.15s, stroke 0.15s",
-          },
+          className,
+          label,
+          labelStyle: { fontSize: 10, fill: focus ? stroke : muted, fontWeight: 600 },
+          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: stroke },
+          style: { stroke, strokeWidth: focus ? 2.2 : 1.4 },
         };
-      }),
-    [baseEdges, focusId, selectedNodeId, metaById, highlightPaths, edgeLabels]
-  );
-
-  const [nodes, setNodes, onNodesChange] = useNodesState(styledNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(styledEdges);
-
-  // New layout: take the computed positions and fit the viewport.
-  useEffect(() => {
-    setNodes(styledNodes);
-    const id = window.setTimeout(() => rf.fitView({ padding: 0.15, duration: 250 }), 30);
-    return () => window.clearTimeout(id);
-    // Only the layout is a trigger here; styling is applied below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutNodes, setNodes, rf]);
-
-  // Style change only: keep whatever positions the user dragged nodes to.
-  useEffect(() => {
-    setNodes((prev) => {
-      const pos = new Map(prev.map((p) => [p.id, p.position] as const));
-      return styledNodes.map((n) => ({ ...n, position: pos.get(n.id) ?? n.position }));
+      });
     });
-  }, [styledNodes, setNodes]);
-
-  useEffect(() => {
-    setEdges(styledEdges);
-  }, [styledEdges, setEdges]);
+  }, [allEdges, hiddenEdgeIds, metaById, focusId, highlightPaths, showLabels, setEdges]);
 
   useImperativeHandle(
     apiRef,
@@ -261,8 +300,6 @@ function CanvasInner({
       onEdgesChange={onEdgesChange}
       onNodeClick={(_, n) => onNodeClick?.(n.id)}
       onNodeDoubleClick={(_, n) => onNodeDoubleClick?.(n.id)}
-      onNodeMouseEnter={(_, n) => setHoveredId(n.id)}
-      onNodeMouseLeave={() => setHoveredId(null)}
       onPaneClick={() => onPaneClick?.()}
       nodesConnectable={false}
       elementsSelectable
