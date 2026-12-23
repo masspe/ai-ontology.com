@@ -213,3 +213,54 @@ async fn a_hub_weighs_less_than_a_rare_target_and_a_sync_scans_only_its_sheets()
     assert_eq!((stats.relations, stats.updated), (0, 0), "{stats:?}");
     assert_eq!(store.records_written(), written);
 }
+
+/// A ticket's prose is read beside the sheet and never stored: the links
+/// come from it all the same, and the sheet stays thin.
+#[tokio::test]
+async fn text_read_beside_a_sheet_links_it_without_being_stored() {
+    let graph = OntologyGraph::with_arc(Ontology::new());
+    let store = FlakyStore::new();
+    let mut src = VecSource(VecDeque::from(vec![
+        ty("Screen", &[]),
+        ty("Ticket", &[]),
+        sheet("Screen", "gl100", "Grand livre", None),
+        sheet("Ticket", "T-1", "", None),
+        sheet("Ticket", "T-2", "gl100 dans le titre", None),
+    ]));
+    ingest_records_with(&mut src, &graph, Some(&store), MERGE)
+        .await
+        .unwrap();
+    let to = ["Screen".to_string()];
+    let texts = vec![
+        (
+            "T-1".to_string(),
+            "la solution : relancer gl100 puis gl100".to_string(),
+        ),
+        ("T-2".to_string(), String::new()),
+        ("T-9".to_string(), "gl100".to_string()),
+    ];
+    let (mut src, report) = MentionSource::for_texts(&graph, "Ticket", &texts, &to);
+    assert_eq!(
+        (report.scanned, report.links, report.targets),
+        (2, 2, 1),
+        "{report:?}"
+    );
+    ingest_records_with(&mut src, &graph, Some(&store), MERGE)
+        .await
+        .unwrap();
+    let t1 = graph.find_by_name("Ticket", "T-1").unwrap();
+    let gl100 = graph.find_by_name("Screen", "gl100").unwrap();
+    let r = graph
+        .relation_between(t1, gl100, "mentions_ticket_screen")
+        .map(|r| graph.get_relation(r).unwrap())
+        .expect("linked from the text read beside it");
+    assert_eq!(r.properties["count"], PropertyValue::Number(2.0));
+    let c = graph.get_concept(t1).unwrap();
+    assert!(
+        c.description.is_empty()
+            && !c
+                .properties
+                .values()
+                .any(|v| matches!(v, PropertyValue::Text(t) if t.contains("solution")))
+    );
+}

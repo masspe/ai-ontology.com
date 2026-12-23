@@ -220,7 +220,32 @@ score, retrieval puts the most recent first, and the sheets linked to
 the question's client before them when the question says which
 (`client` on `/retrieve` and `/ask`: the name of the client's sheet).
 Relevance always comes first: the reorder stays inside the band of
-scores within 10 % of the best. A sync reads the table by **keyset pages** of
+scores within 10 % of the best.
+
+A sheet can stay **thin** while its prose stays in the source. **Columns
+read for the links only** (`scan_columns`) are scanned at sync time for
+the names the graph knows, with the sheet's own words, and then dropped:
+a ticket's content and solution give their `mentions` links without a
+word of them being stored. A **detail query** on the mapping
+(`detail_sql`, a `SELECT` with `{name}` for the sheet's name and
+`{column}` for one of its properties) runs live when a question is
+asked: the first three seeds whose mapping has one bring their rows into
+the prompt as data (« detail of Ticket 8841 »), fresh from the source,
+never stored. A detail that fails is logged and the sheet is cited
+without its rows. Example, a ticketing database (GLPI's tables):
+
+```
+from:          SELECT t.id, t.name AS title, t.date, t.status, e.name AS client,
+                      t.content, s.content AS solution
+               FROM glpi_tickets t
+               JOIN glpi_entities e ON e.id = t.entities_id
+               LEFT JOIN glpi_itilsolutions s ON s.itemtype = 'Ticket' AND s.items_id = t.id
+key column:    id            name column: title       date column: date
+property columns: id, status, client      links: client → Client
+scan columns:  content, solution
+detail query:  SELECT content, solution FROM (…same SELECT…) x WHERE id = {id}
+watermark:     date_mod (on glpi_tickets, in the SELECT)
+``` A sync reads the table by **keyset pages** of
 10 000 rows — `WHERE key > last ORDER BY key`, one short statement each on
 the key's index (the watermark column first when there is one), so a
 table of any size is read and the source's timeout applies per page. A

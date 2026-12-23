@@ -3068,6 +3068,21 @@ async fn retrieve(
     resp
 }
 
+/// What the live sources add to a question: the rows of the named query
+/// the question triggers, then the detail rows of the sheets about to be
+/// cited — the top seeds whose mapping has a detail query. The seeds are
+/// ranked here as the pipeline will rank them (same request, same index).
+async fn live_context(
+    s: &AppState,
+    req: &ontology_index::RetrievalRequest,
+    lookup: Option<String>,
+) -> Option<String> {
+    let seeds: Vec<ontology_graph::ConceptId> = s.index.rank(req).iter().map(|x| x.id).collect();
+    let mut parts: Vec<String> = lookup.into_iter().collect();
+    parts.extend(sources::details(s, &seeds).await);
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
 async fn ask(
     State(s): State<AppState>,
     ctx: Option<axum::Extension<AuthContext>>,
@@ -3079,7 +3094,12 @@ async fn ask(
     let question = req.retrieval.query.clone();
     let unrestricted = req.retrieval.visible.is_none();
     let lookup = sources::lookup(&s, &question, unrestricted).await;
-    req.retrieval.extra_context = lookup.as_ref().map(|l| l.context.clone());
+    req.retrieval.extra_context = live_context(
+        &s,
+        &req.retrieval,
+        lookup.as_ref().map(|l| l.context.clone()),
+    )
+    .await;
     let ans = s
         .pipeline
         .answer_in_conversation(req.retrieval, &req.history)
@@ -3132,9 +3152,10 @@ async fn ask_stream(
     req.retrieval.on_premises_domains = on_premises_policy(&s);
     req.retrieval.exclude_inferences = !s.settings.read().ai.use_inferences;
     let unrestricted = req.retrieval.visible.is_none();
-    req.retrieval.extra_context = sources::lookup(&s, &req.retrieval.query, unrestricted)
+    let lookup = sources::lookup(&s, &req.retrieval.query, unrestricted)
         .await
         .map(|l| l.context);
+    req.retrieval.extra_context = live_context(&s, &req.retrieval, lookup).await;
     let inner = s
         .pipeline
         .answer_stream_in_conversation(req.retrieval, &req.history)

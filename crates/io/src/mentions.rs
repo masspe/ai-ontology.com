@@ -150,7 +150,11 @@ impl MentionSource {
         let mut report = MentionReport::default();
         let mut targets: HashSet<(String, String)> = HashSet::new();
         for src_ty in from {
-            let sheets = graph.concepts_of_type(src_ty, false);
+            let sheets: Vec<(Concept, String)> = graph
+                .concepts_of_type(src_ty, false)
+                .into_iter()
+                .map(|c| (c, String::new()))
+                .collect();
             Self::scan(
                 graph,
                 &index,
@@ -172,16 +176,30 @@ impl MentionSource {
         names: &[String],
         to: &[String],
     ) -> (Self, MentionReport) {
+        let texts: Vec<(String, String)> =
+            names.iter().map(|n| (n.clone(), String::new())).collect();
+        Self::for_texts(graph, src_ty, &texts, to)
+    }
+
+    /// The sheets of one type by name, each with text read beside it (a
+    /// row's columns that are scanned, never stored): the sheet's own
+    /// words and that text together name the targets.
+    pub fn for_texts(
+        graph: &OntologyGraph,
+        src_ty: &str,
+        texts: &[(String, String)],
+        to: &[String],
+    ) -> (Self, MentionReport) {
         let index = MentionIndex::from_graph(graph, to);
         let mut records = VecDeque::new();
         let mut report = MentionReport::default();
         let mut targets: HashSet<(String, String)> = HashSet::new();
         let mut seen: HashSet<&str> = HashSet::new();
-        let sheets: Vec<Concept> = names
+        let sheets: Vec<(Concept, String)> = texts
             .iter()
-            .filter(|n| seen.insert(n.as_str()))
-            .filter_map(|n| graph.find_by_name(src_ty, n))
-            .filter_map(|id| graph.get_concept(id).ok())
+            .filter(|(n, _)| seen.insert(n.as_str()))
+            .filter_map(|(n, t)| graph.find_by_name(src_ty, n).map(|id| (id, t)))
+            .filter_map(|(id, t)| graph.get_concept(id).ok().map(|c| (c, t.clone())))
             .collect();
         Self::scan(
             graph,
@@ -200,7 +218,7 @@ impl MentionSource {
         graph: &OntologyGraph,
         index: &MentionIndex,
         src_ty: &str,
-        sheets: &[Concept],
+        sheets: &[(Concept, String)],
         records: &mut VecDeque<Record>,
         report: &mut MentionReport,
         targets: &mut HashSet<(String, String)>,
@@ -209,9 +227,12 @@ impl MentionSource {
         // the ones linked before this pass plus the ones found in it.
         let mut hits: Vec<(&Concept, Hits)> = Vec::new();
         let mut found: HashMap<(String, String), usize> = HashMap::new();
-        for c in sheets {
+        for (c, extra) in sheets {
             report.scanned += 1;
             let mut h = index.find(&text_of(c));
+            for (key, n) in index.find(extra) {
+                *h.entry(key).or_insert(0) += n;
+            }
             h.retain(|(ty, name), _| !(ty == &c.concept_type && name == &c.name));
             for key in h.keys() {
                 *found.entry(key.clone()).or_insert(0) += 1;
@@ -219,7 +240,7 @@ impl MentionSource {
             hits.push((c, h));
         }
         let total = graph.concepts_of_type(src_ty, false).len().max(1);
-        let scanned: HashSet<ConceptId> = sheets.iter().map(|c| c.id).collect();
+        let scanned: HashSet<ConceptId> = sheets.iter().map(|(c, _)| c.id).collect();
         let mut df: HashMap<(String, String), usize> = HashMap::new();
         for (key, new) in &found {
             let rel = relation_name(src_ty, &key.0);

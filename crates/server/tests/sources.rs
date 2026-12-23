@@ -839,7 +839,7 @@ async fn a_sync_links_the_sheets_its_text_names() {
         Some(&w.admin),
         Some(json!({
             "name": "notes", "from": "notes", "concept_type": "Note", "key_column": "id",
-            "description_column": "text", "property_columns": [], "relations": []
+            "scan_columns": ["text"], "property_columns": [], "relations": []
         })),
     )
     .await;
@@ -881,6 +881,136 @@ async fn a_sync_links_the_sheets_its_text_names() {
     // A note never names a note: the synced type is not a target.
     let n1 = g.find_by_name("Note", "N-1").unwrap();
     assert!(g.relation_between(n1, n2, "mentions_note_note").is_none());
+    // The scanned column was read for the links, never kept.
+    let c = g.get_concept(n2).unwrap();
+    assert!(
+        c.description.is_empty() && !c.properties.contains_key("text"),
+        "{c:?}"
+    );
+}
+
+/// A sheet about to be cited brings its detail rows from the source, live:
+/// the mapping's detail query, bound with the sheet's name or properties.
+#[tokio::test]
+async fn a_cited_sheet_brings_its_detail_rows_live() {
+    let w = world("detail").await;
+    w.state.sources.register_test_connector(
+        "erp",
+        Arc::new(
+            MemoryConnector::new()
+                .table(
+                    "orders",
+                    &["id", "label", "amount", "customer", "updated"],
+                    vec![
+                        vec![
+                            json!("O-1"),
+                            json!("Pumps"),
+                            json!(120.5),
+                            json!("C-7"),
+                            json!(1),
+                        ],
+                        vec![
+                            json!("O-2"),
+                            json!("Valves"),
+                            json!(80),
+                            json!("C-9"),
+                            json!(2),
+                        ],
+                    ],
+                )
+                .statement(
+                    "SELECT id, amount FROM orders WHERE label = 'Pumps'",
+                    &["id", "amount"],
+                    vec![vec![json!("O-1"), json!(120.5)]],
+                ),
+        ),
+    );
+    let sid = make_source(&w).await;
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{sid}/mappings"),
+        Some(&w.admin),
+        Some(json!({ "name": "orders", "from": "orders", "concept_type": "Order", "key_column": "id", "name_column": "label", "property_columns": ["amount"], "detail_sql": "delete from orders" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    let mid = make_mapping(
+        &w,
+        sid,
+        json!({ "detail_sql": "SELECT id, amount FROM orders WHERE label = {name}" }),
+    )
+    .await;
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{sid}/mappings/{mid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    let j = wait_job(&w, v["job"].as_u64().unwrap()).await;
+    assert_eq!(j["status"], "done", "{j}");
+    // The question seeds Pumps: its rows are in the prompt (the echo model shows it).
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        "/ask",
+        Some(&w.admin),
+        Some(json!({ "query": "Pumps", "top_k": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let answer = v["answer"].as_str().unwrap();
+    assert!(
+        answer.contains("---DATA---")
+            && answer.contains("detail of Order Pumps")
+            && answer.contains("120.5"),
+        "{answer}"
+    );
+    // Valves has no statement registered: the detail fails, the answer still comes.
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        "/ask",
+        Some(&w.admin),
+        Some(json!({ "query": "Valves", "top_k": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(!v["answer"].as_str().unwrap().contains("---DATA---"));
+    // A placeholder the sheet cannot fill: nothing runs.
+    let (st, v) = call(
+        &w.app,
+        "PATCH",
+        &format!("/sources/{sid}/mappings/{mid}"),
+        Some(&w.admin),
+        Some(json!({ "detail_sql": "SELECT 1 FROM orders WHERE x = {nope}" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        "/ask",
+        Some(&w.admin),
+        Some(json!({ "query": "Pumps", "top_k": 1 })),
+    )
+    .await;
+    assert!(!v["answer"].as_str().unwrap().contains("---DATA---"));
+    let pumps = w
+        .state
+        .graph
+        .get_concept(w.state.graph.find_by_name("Order", "Pumps").unwrap())
+        .unwrap();
+    assert_eq!(
+        ontology_server::sources::bind_detail("SELECT {name}, {amount}, {name}", &pumps).as_deref(),
+        Some("SELECT 'Pumps', '120.5', 'Pumps'")
+    );
+    assert!(
+        ontology_server::sources::bind_detail("SELECT {stale}", &pumps).is_none(),
+        "a bool binds nothing"
+    );
 }
 
 #[tokio::test]

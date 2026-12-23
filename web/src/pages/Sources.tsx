@@ -387,6 +387,8 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
     name_column: initial?.name_column ?? "",
     description_column: initial?.description_column ?? "",
     date_column: initial?.date_column ?? "",
+    scan_columns: initial?.scan_columns ?? [],
+    detail_sql: initial?.detail_sql ?? "",
     property_columns: initial?.property_columns ?? [],
     relations: initial?.relations ?? [],
     watermark_column: initial?.watermark_column ?? "",
@@ -418,7 +420,7 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
       className="mapping-form"
       onSubmit={(e) => {
         e.preventDefault();
-        void onSave({ ...p, name_column: p.name_column || null, description_column: p.description_column || null, date_column: p.date_column || null, watermark_column: p.watermark_column || null });
+        void onSave({ ...p, name_column: p.name_column || null, description_column: p.description_column || null, date_column: p.date_column || null, detail_sql: p.detail_sql || null, watermark_column: p.watermark_column || null });
       }}
     >
       {error && <div className="error-banner">{error}</div>}
@@ -468,6 +470,14 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
           <span>Property columns (empty: all)</span>
           <ColumnPicker label="Property columns (empty: all)" value={p.property_columns ?? []} onChange={(v) => set("property_columns", v)} />
         </div>
+        <div className="field">
+          <span>Columns read for the links only (a ticket's content, its solution: scanned, never kept)</span>
+          <ColumnPicker label="Columns read for the links only" value={p.scan_columns ?? []} onChange={(v) => set("scan_columns", v)} />
+        </div>
+        <label className="field">
+          <span>{"Detail query (a SELECT run live for a cited sheet; {name} and {column} come from the sheet)"}</span>
+          <textarea rows={2} value={p.detail_sql ?? ""} onChange={(e) => set("detail_sql", e.target.value)} placeholder="SELECT content, solution FROM tickets WHERE id = {id}" />
+        </label>
         <div className="field">
           <label htmlFor="src-watermark">{"Watermark column (incremental sync)"}</label>
           <input id="src-watermark" list="src-columns" value={p.watermark_column ?? ""} onChange={(e) => set("watermark_column", e.target.value)} />

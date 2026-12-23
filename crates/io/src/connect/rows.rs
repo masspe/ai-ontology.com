@@ -58,6 +58,10 @@ pub struct Mapping {
     /// sheet gets `date` as `YYYY-MM-DD`, which retrieval reads to put
     /// the most recent first among equals.
     pub date_column: Option<String>,
+    /// Columns read at sync time for the links to the sheets their text
+    /// names (a ticket's content and solution), never kept on the sheet:
+    /// the prose stays in the source and is fetched live when cited.
+    pub scan_columns: Vec<String>,
     /// The columns kept as properties; empty: every column.
     pub property_columns: Vec<String>,
     pub relations: Vec<RelationRule>,
@@ -154,6 +158,9 @@ pub struct RowSource {
     pub duplicates: usize,
     /// The key values seen, for a stale sweep after a full sync.
     pub keys: Vec<String>,
+    /// Per sheet name, the text of its `scan_columns`: read for the
+    /// mention links, never stored.
+    pub texts: Vec<(String, String)>,
 }
 
 impl RowSource {
@@ -217,7 +224,8 @@ impl RowSource {
                 })
                 .collect::<Result<_, _>>()?
         };
-        props.retain(|i| Some(*i) != description && Some(*i) != date);
+        let scan = columns_of(rs, &m.scan_columns.join(","))?;
+        props.retain(|i| Some(*i) != description && Some(*i) != date && !scan.contains(i));
         let rules: Vec<(Vec<usize>, &RelationRule)> = m
             .relations
             .iter()
@@ -271,7 +279,7 @@ impl RowSource {
         let mut keys = Vec::with_capacity(range.len());
         // Sheets of this range in order; a key read twice lands on the
         // same entry, the later row's values over the earlier ones.
-        let mut built: Vec<(Concept, Vec<Record>)> = Vec::with_capacity(range.len());
+        let mut built: Vec<(Concept, Vec<Record>, String)> = Vec::with_capacity(range.len());
         let mut at: AHashMap<String, usize> = AHashMap::new();
         for row in &rs.rows[range] {
             let k = composite(row, &key);
@@ -337,24 +345,38 @@ impl RowSource {
                     properties: AHashMap::new(),
                 });
             }
+            let extra: String = scan
+                .iter()
+                .map(|&i| text(row.get(i).unwrap_or(&Value::Null)))
+                .filter(|t| !t.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
             match at.get(&c.name) {
                 Some(&i) => {
                     duplicates += 1;
-                    let (earlier, trailing) = &mut built[i];
+                    let (earlier, trailing, more) = &mut built[i];
                     earlier.properties.extend(c.properties);
                     if !c.description.is_empty() {
                         earlier.description = c.description;
                     }
                     *trailing = links;
+                    if !extra.is_empty() {
+                        more.push('\n');
+                        more.push_str(&extra);
+                    }
                 }
                 None => {
                     at.insert(c.name.clone(), built.len());
                     keys.push(c.name.clone());
-                    built.push((c, links));
+                    built.push((c, links, extra));
                 }
             }
         }
-        for (c, links) in built {
+        let mut texts = Vec::new();
+        for (c, links, extra) in built {
+            if !extra.is_empty() {
+                texts.push((c.name.clone(), extra));
+            }
             let (stubs, rels): (Vec<Record>, Vec<Record>) = links
                 .into_iter()
                 .partition(|r| matches!(r, Record::Concept(_)));
@@ -367,6 +389,7 @@ impl RowSource {
             skipped,
             duplicates,
             keys,
+            texts,
         })
     }
 
@@ -391,6 +414,71 @@ mod tests {
     use super::*;
     use crate::connect::ColumnInfo;
     use serde_json::json;
+
+    #[test]
+    fn scan_columns_are_read_for_the_links_and_never_kept() {
+        let rs = ResultSet {
+            columns: ["id", "title", "content", "solution"]
+                .iter()
+                .map(|c| ColumnInfo {
+                    name: c.to_string(),
+                    data_type: "any".into(),
+                })
+                .collect(),
+            rows: vec![
+                vec![
+                    json!("T-1"),
+                    json!("TVA"),
+                    json!("gl100 plante"),
+                    json!("voir gl101"),
+                ],
+                vec![json!("T-2"), json!("Vide"), Value::Null, json!("")],
+                vec![
+                    json!("T-1"),
+                    json!("TVA"),
+                    json!("encore gl100"),
+                    Value::Null,
+                ],
+            ],
+            truncated: false,
+        };
+        let m = Mapping {
+            concept_type: "Ticket".into(),
+            key_column: "id".into(),
+            name_column: Some("title".into()),
+            scan_columns: vec!["content".into(), "solution".into()],
+            ..Default::default()
+        };
+        let mut known = AHashMap::new();
+        let src = RowSource::build(&rs, &m, true, 0..3, &mut known).unwrap();
+        // The same key twice: one sheet, its texts joined.
+        assert_eq!(
+            src.texts,
+            vec![(
+                "TVA".to_string(),
+                "gl100 plante\nvoir gl101\nencore gl100".to_string()
+            )]
+        );
+        let sheets: Vec<&Concept> = src
+            .queue
+            .iter()
+            .filter_map(|r| match r {
+                Record::Concept(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sheets.len(), 2);
+        for s in &sheets {
+            assert!(!s.properties.contains_key("content"), "{:?}", s.properties);
+            assert!(!s.properties.contains_key("solution"));
+            assert!(s.properties.contains_key("id"));
+        }
+        let bad = Mapping {
+            scan_columns: vec!["nope".into()],
+            ..m
+        };
+        assert!(RowSource::build(&rs, &bad, true, 0..3, &mut known).is_err());
+    }
 
     #[test]
     fn dates_are_normalised_to_iso_or_kept_as_written() {
@@ -502,6 +590,7 @@ mod tests {
             name_column: Some("label".into()),
             description_column: Some("note".into()),
             date_column: None,
+            scan_columns: Vec::new(),
             property_columns: vec![],
             relations: vec![RelationRule {
                 column: "customer".into(),
@@ -571,6 +660,7 @@ mod tests {
             name_column: Some("label".into()),
             description_column: None,
             date_column: None,
+            scan_columns: Vec::new(),
             property_columns: vec![],
             relations: vec![],
             ns: None,
@@ -623,6 +713,7 @@ mod tests {
             name_column: None,
             description_column: None,
             date_column: None,
+            scan_columns: Vec::new(),
             property_columns: vec!["amount".into()],
             relations: vec![RelationRule {
                 column: "customer,label".into(),

@@ -939,10 +939,14 @@ export interface MappingSpec {
   name_column?: string | null;
   description_column?: string | null;
   date_column?: string | null;
+  /** Columns read at sync time for the links only, never kept. */
+  scan_columns?: string[];
   property_columns: string[];
   relations: RelationRule[];
   ns?: string | null;
   watermark_column?: string | null;
+  /** A SELECT run live for a cited sheet; `{name}`, `{column}` from the sheet. */
+  detail_sql?: string | null;
   last_watermark?: unknown;
   schedule_minutes: number;
   last_run_at?: string | null;
@@ -1014,6 +1018,8 @@ export interface MappingPatch {
   name_column?: string | null;
   description_column?: string | null;
   date_column?: string | null;
+  scan_columns?: string[];
+  detail_sql?: string | null;
   property_columns?: string[];
   relations?: RelationRule[];
   ns?: string | null;
