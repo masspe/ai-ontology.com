@@ -54,6 +54,10 @@ pub struct Mapping {
     pub name_column: Option<String>,
     /// The column that becomes the description.
     pub description_column: Option<String>,
+    /// The column that dates the row (a ticket's date, a billed day): the
+    /// sheet gets `date` as `YYYY-MM-DD`, which retrieval reads to put
+    /// the most recent first among equals.
+    pub date_column: Option<String>,
     /// The columns kept as properties; empty: every column.
     pub property_columns: Vec<String>,
     pub relations: Vec<RelationRule>,
@@ -73,6 +77,36 @@ pub fn property(v: &Value) -> Option<PropertyValue> {
         Value::String(s) => Some(PropertyValue::Text(s.clone())),
         other => Some(PropertyValue::Text(other.to_string())),
     }
+}
+
+/// A date as the sheet keeps it: `YYYY-MM-DD` from an ISO text (the time
+/// part dropped) or from a day-first `12.03.2019`, `12/03/2019`,
+/// `12-03-2019` as the French write; anything else as written, trimmed.
+pub fn normalize_date(s: &str) -> String {
+    let s = s.trim();
+    let b = s.as_bytes();
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|x| x.iter().all(u8::is_ascii_digit));
+    if digits(0..4)
+        && b.get(4) == Some(&b'-')
+        && digits(5..7)
+        && b.get(7) == Some(&b'-')
+        && digits(8..10)
+    {
+        return s[..10].to_string();
+    }
+    let head: String = s
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '/' | '-'))
+        .collect();
+    let parts: Vec<&str> = head.split(['.', '/', '-']).collect();
+    if let [d, m, y] = parts[..] {
+        let num = |p: &str| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit());
+        if y.len() == 4 && d.len() <= 2 && m.len() <= 2 && num(d) && num(m) && num(y) {
+            return format!("{y}-{m:0>2}-{d:0>2}");
+        }
+    }
+    s.to_string()
 }
 
 fn text(v: &Value) -> String {
@@ -165,6 +199,13 @@ impl RowSource {
             ),
             None => None,
         };
+        let date = match &m.date_column {
+            Some(c) => Some(
+                rs.column_index(c)
+                    .ok_or_else(|| IngestError::Source(format!("no column `{c}`")))?,
+            ),
+            None => None,
+        };
         let mut props: Vec<usize> = if m.property_columns.is_empty() {
             (0..rs.columns.len()).collect()
         } else {
@@ -176,7 +217,7 @@ impl RowSource {
                 })
                 .collect::<Result<_, _>>()?
         };
-        props.retain(|i| Some(*i) != description);
+        props.retain(|i| Some(*i) != description && Some(*i) != date);
         let rules: Vec<(Vec<usize>, &RelationRule)> = m
             .relations
             .iter()
@@ -258,6 +299,14 @@ impl RowSource {
                 if let Some(v) = row.get(i).and_then(property) {
                     c.properties.insert(rs.columns[i].name.clone(), v);
                 }
+            }
+            if let Some(d) = date
+                .and_then(|i| row.get(i))
+                .map(text)
+                .filter(|d| !d.trim().is_empty())
+            {
+                c.properties
+                    .insert("date".into(), PropertyValue::Text(normalize_date(&d)));
             }
             c.properties
                 .insert("source".into(), PropertyValue::Text(m.source_tag.clone()));
@@ -343,6 +392,72 @@ mod tests {
     use crate::connect::ColumnInfo;
     use serde_json::json;
 
+    #[test]
+    fn dates_are_normalised_to_iso_or_kept_as_written() {
+        assert_eq!(normalize_date(" 2019-03-12 "), "2019-03-12");
+        assert_eq!(normalize_date("2019-03-12T10:00:00Z"), "2019-03-12");
+        assert_eq!(normalize_date("12.03.2019"), "2019-03-12");
+        assert_eq!(normalize_date("3/4/2019"), "2019-04-03");
+        assert_eq!(normalize_date("12-03-2019 08:00"), "2019-03-12");
+        assert_eq!(normalize_date("mars 2019"), "mars 2019");
+        assert_eq!(normalize_date("2019"), "2019");
+    }
+
+    #[test]
+    fn a_date_column_becomes_the_date_property_and_leaves_the_raw_column_out() {
+        let rs = ResultSet {
+            columns: ["id", "when", "text"]
+                .iter()
+                .map(|c| ColumnInfo {
+                    name: c.to_string(),
+                    data_type: "any".into(),
+                })
+                .collect(),
+            rows: vec![
+                vec![json!("L-1"), json!("12.03.2019"), json!("corr. gl100")],
+                vec![json!("L-2"), json!("2024-05-03T10:00:00"), json!("x")],
+                vec![json!("L-3"), Value::Null, json!("y")],
+            ],
+            truncated: false,
+        };
+        let m = Mapping {
+            concept_type: "WorkEntry".into(),
+            key_column: "id".into(),
+            date_column: Some("when".into()),
+            description_column: Some("text".into()),
+            ..Default::default()
+        };
+        let mut known = AHashMap::new();
+        let src = RowSource::build(&rs, &m, true, 0..3, &mut known).unwrap();
+        let sheets: Vec<&Concept> = src
+            .queue
+            .iter()
+            .filter_map(|r| match r {
+                Record::Concept(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sheets[0].properties["date"],
+            PropertyValue::Text("2019-03-12".into())
+        );
+        assert!(
+            !sheets[0].properties.contains_key("when"),
+            "{:?}",
+            sheets[0].properties
+        );
+        assert_eq!(
+            sheets[1].properties["date"],
+            PropertyValue::Text("2024-05-03".into())
+        );
+        assert!(!sheets[2].properties.contains_key("date"));
+        let bad = Mapping {
+            date_column: Some("nope".into()),
+            ..m
+        };
+        assert!(RowSource::build(&rs, &bad, true, 0..3, &mut known).is_err());
+    }
+
     fn rs() -> ResultSet {
         ResultSet {
             columns: ["id", "label", "amount", "customer", "note"]
@@ -386,6 +501,7 @@ mod tests {
             key_column: "ID".into(),
             name_column: Some("label".into()),
             description_column: Some("note".into()),
+            date_column: None,
             property_columns: vec![],
             relations: vec![RelationRule {
                 column: "customer".into(),
@@ -454,6 +570,7 @@ mod tests {
             key_column: "id".into(),
             name_column: Some("label".into()),
             description_column: None,
+            date_column: None,
             property_columns: vec![],
             relations: vec![],
             ns: None,
@@ -505,6 +622,7 @@ mod tests {
             key_column: "customer, id".into(),
             name_column: None,
             description_column: None,
+            date_column: None,
             property_columns: vec!["amount".into()],
             relations: vec![RelationRule {
                 column: "customer,label".into(),

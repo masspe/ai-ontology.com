@@ -938,6 +938,7 @@ export interface MappingSpec {
   key_column: string;
   name_column?: string | null;
   description_column?: string | null;
+  date_column?: string | null;
   property_columns: string[];
   relations: RelationRule[];
   ns?: string | null;
@@ -1012,6 +1013,7 @@ export interface MappingPatch {
   key_column?: string;
   name_column?: string | null;
   description_column?: string | null;
+  date_column?: string | null;
   property_columns?: string[];
   relations?: RelationRule[];
   ns?: string | null;

@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use ontology_graph::{
-    Concept, ConceptId, ConceptType, Ontology, OntologyGraph, Relation, RelationId, RelationType,
-    TraversalSpec,
+    Concept, ConceptId, ConceptType, Ontology, OntologyGraph, PropertyValue, Relation, RelationId,
+    RelationType, TraversalSpec,
 };
 use ontology_index::{
     Embedder, HashEmbedder, HybridIndex, LexicalIndex, RetrievalRequest, VectorIndex,
@@ -870,4 +870,55 @@ fn a_hidden_sheet_is_never_a_candidate_and_the_expansion_inherits_the_reader() {
         sub.concepts
     );
     let _ = bread;
+}
+
+/// Three sheets of the same text score the same: the question's client's
+/// one comes first, then the most recent; a stronger match stays above
+/// them all, whatever its date.
+#[test]
+fn inside_the_score_band_the_client_comes_first_then_the_most_recent() {
+    let g = OntologyGraph::with_arc(ontology());
+    let note = |name: &str, date: &str| {
+        g.upsert_concept(
+            Concept::new(ConceptId(0), "Topic", name)
+                .with_description("yarn looped with needles")
+                .with_property("date", PropertyValue::Text(date.into())),
+        )
+        .unwrap()
+    };
+    let old = note("Note A", "2016-01-01");
+    let mid = note("Note B", "2019-06-01");
+    let new = note("Note C", "2024-05-03");
+    // Undated, but as long as the others: the lexical score must tie.
+    let undated = g
+        .upsert_concept(
+            Concept::new(ConceptId(0), "Topic", "Note D")
+                .with_description("yarn looped with needles")
+                .with_property("ref", PropertyValue::Text("none-none-none".into())),
+        )
+        .unwrap();
+    let acme = topic(&g, "ACME", "a client");
+    g.add_relation(Relation::new(RelationId(0), "related_to", old, acme))
+        .unwrap();
+    let idx = HybridIndex::new(g.clone(), Arc::new(HashEmbedder::new(64)));
+    idx.reindex_all();
+    let mut r = req("yarn looped with needles");
+    r.lexical_weight = 1.0;
+    r.top_k = 6;
+    let notes = |ids: Vec<ConceptId>| -> Vec<ConceptId> {
+        ids.into_iter()
+            .filter(|i| [old, mid, new, undated].contains(i))
+            .collect()
+    };
+    // No client: the most recent first, the undated last.
+    assert_eq!(notes(ranked_ids(&idx, &r)), vec![new, mid, old, undated]);
+    // The client's own note first, however old; an unknown client changes nothing.
+    r.client = Some("ACME".into());
+    assert_eq!(notes(ranked_ids(&idx, &r)), vec![old, new, mid, undated]);
+    r.client = Some("Nobody".into());
+    assert_eq!(notes(ranked_ids(&idx, &r)), vec![new, mid, old, undated]);
+    // A sheet the query names is far above the band: it stays first.
+    r.client = Some("ACME".into());
+    r.query = "Note B yarn looped with needles".into();
+    assert_eq!(ranked_ids(&idx, &r)[0], mid);
 }

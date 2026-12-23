@@ -775,7 +775,7 @@ impl Store for CancelMidSync {
 async fn a_sync_links_the_sheets_its_text_names() {
     let w = world("mentions").await;
     let sid = make_source(&w).await;
-    let mid = make_mapping(&w, sid, json!({})).await;
+    let mid = make_mapping(&w, sid, json!({ "date_column": "updated" })).await;
     let (_, v) = call(
         &w.app,
         "POST",
@@ -787,6 +787,28 @@ async fn a_sync_links_the_sheets_its_text_names() {
     let j = wait_job(&w, v["job"].as_u64().unwrap()).await;
     assert_eq!(j["status"], "done", "{j}");
     assert_eq!(j["result"]["mentions"], 0, "nothing names an order yet");
+    let g = &w.state.graph;
+    let pumps = g
+        .get_concept(g.find_by_name("Order", "Pumps").unwrap())
+        .unwrap();
+    assert_eq!(
+        pumps.properties["date"],
+        ontology_graph::PropertyValue::Text("1".into()),
+        "the date column, as written when it is no date: {:?}",
+        pumps.properties
+    );
+    assert!(!pumps.properties.contains_key("updated"));
+    // The patch clears it like the other column fields.
+    let (st, v) = call(
+        &w.app,
+        "PATCH",
+        &format!("/sources/{sid}/mappings/{mid}"),
+        Some(&w.admin),
+        Some(json!({ "date_column": " " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["date_column"].is_null(), "{v}");
 
     // Notes about the orders, by the orders' names.
     w.state.sources.register_test_connector(

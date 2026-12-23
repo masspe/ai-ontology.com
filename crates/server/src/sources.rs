@@ -1646,6 +1646,7 @@ pub struct MappingPatch {
     key_column: Option<String>,
     name_column: Option<Option<String>>,
     description_column: Option<Option<String>>,
+    date_column: Option<Option<String>>,
     property_columns: Option<Vec<String>>,
     relations: Option<Vec<ontology_io::RelationRule>>,
     ns: Option<Option<String>>,
@@ -1683,6 +1684,9 @@ fn apply_mapping_patch(m: &mut MappingSpec, p: MappingPatch) -> Result<(), ApiEr
     }
     if let Some(v) = p.description_column {
         m.mapping.description_column = v.filter(|c| !c.trim().is_empty());
+    }
+    if let Some(v) = p.date_column {
+        m.mapping.date_column = v.filter(|c| !c.trim().is_empty());
     }
     if let Some(v) = p.property_columns {
         m.mapping.property_columns = v

@@ -386,6 +386,7 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
     key_column: initial?.key_column ?? "",
     name_column: initial?.name_column ?? "",
     description_column: initial?.description_column ?? "",
+    date_column: initial?.date_column ?? "",
     property_columns: initial?.property_columns ?? [],
     relations: initial?.relations ?? [],
     watermark_column: initial?.watermark_column ?? "",
@@ -417,7 +418,7 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
       className="mapping-form"
       onSubmit={(e) => {
         e.preventDefault();
-        void onSave({ ...p, name_column: p.name_column || null, description_column: p.description_column || null, watermark_column: p.watermark_column || null });
+        void onSave({ ...p, name_column: p.name_column || null, description_column: p.description_column || null, date_column: p.date_column || null, watermark_column: p.watermark_column || null });
       }}
     >
       {error && <div className="error-banner">{error}</div>}
@@ -458,6 +459,10 @@ function MappingForm({ source, initial, onSave, onCancel }: { source: DataSource
         <label className="field">
           <span>{"Description column"}</span>
           <input list="src-columns" value={p.description_column ?? ""} onChange={(e) => set("description_column", e.target.value)} />
+        </label>
+        <label className="field">
+          <span>{"Date column (the most recent first among equal answers)"}</span>
+          <input list="src-columns" value={p.date_column ?? ""} onChange={(e) => set("date_column", e.target.value)} />
         </label>
         <div className="field">
           <span>Property columns (empty: all)</span>

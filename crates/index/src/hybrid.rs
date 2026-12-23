@@ -5,7 +5,7 @@
 // Dual-licensed: AGPL-3.0-or-later OR a commercial license
 // from Mediasoft & Cie S.A. See LICENSE and LICENSE-COMMERCIAL.md.
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use ontology_graph::{ConceptId, OntologyGraph, Subgraph, TraversalSpec};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -62,7 +62,16 @@ pub struct RetrievalRequest {
     /// the subgraph before the prompt. The server sets it from its switch.
     #[serde(skip)]
     pub exclude_inferences: bool,
+    /// The client the question is about, by the name of its sheet: among
+    /// near-equal scores, the sheets linked to it come first, then the
+    /// most recent (`date`). Never over relevance — inside the band only.
+    #[serde(default)]
+    pub client: Option<String>,
 }
+
+/// Scores within this share of the best are "near-equal": the band the
+/// client and the date reorder.
+const BAND_RATIO: f32 = 0.9;
 
 fn default_top_k() -> usize {
     8
@@ -137,6 +146,7 @@ impl Default for RetrievalRequest {
             on_premises_domains: None,
             extra_context: None,
             exclude_inferences: false,
+            client: None,
         }
     }
 }
@@ -405,6 +415,51 @@ impl HybridIndex {
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        // Inside the band of near-equal scores: the question's client first,
+        // then the most recent. A bug at one client wants that client's
+        // latest trace before a stranger's older one of the same score.
+        let band = out.first().map_or(0.0, |s| s.score * BAND_RATIO);
+        let n = out.iter().take_while(|s| s.score >= band).count();
+        if n > 1 {
+            let client: AHashSet<ConceptId> = req
+                .client
+                .as_deref()
+                .map(|name| {
+                    onto.concept_types
+                        .keys()
+                        .filter_map(|t| self.graph.find_by_name(t, name))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let keys: AHashMap<ConceptId, (bool, String)> = out[..n]
+                .iter()
+                .map(|s| {
+                    let same = !client.is_empty()
+                        && self
+                            .graph
+                            .outgoing(s.id)
+                            .iter()
+                            .any(|r| client.contains(&r.target));
+                    let date = self
+                        .graph
+                        .get_concept(s.id)
+                        .ok()
+                        .and_then(|c| match c.properties.get("date") {
+                            Some(ontology_graph::PropertyValue::Text(t)) => Some(t.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    (s.id, (same, date))
+                })
+                .collect();
+            out[..n].sort_by(|a, b| {
+                keys[&b.id].cmp(&keys[&a.id]).then_with(|| {
+                    b.score
+                        .partial_cmp(&a.score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            });
+        }
         out.truncate(req.top_k);
         out
     }

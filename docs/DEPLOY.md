@@ -213,7 +213,14 @@ written to each sheet named, no model involved; a name that could mean
 two sheets links neither. The link carries `count` (how many times) and
 a weight that also drops with how many sheets of the type name the same
 target, so a table every ticket mentions does not crowd the walk from a
-ticket. The report says `mentions`. A sync reads the table by **keyset pages** of
+ticket. The report says `mentions`. A **date column** on the mapping
+gives the sheet `date` as `YYYY-MM-DD` (an ISO text, or a day-first
+`12.03.2019`; anything else as written): among answers of near-equal
+score, retrieval puts the most recent first, and the sheets linked to
+the question's client before them when the question says which
+(`client` on `/retrieve` and `/ask`: the name of the client's sheet).
+Relevance always comes first: the reorder stays inside the band of
+scores within 10 % of the best. A sync reads the table by **keyset pages** of
 10 000 rows — `WHERE key > last ORDER BY key`, one short statement each on
 the key's index (the watermark column first when there is one), so a
 table of any size is read and the source's timeout applies per page. A
