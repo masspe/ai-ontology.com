@@ -1134,6 +1134,24 @@ export interface CreateFeedbackInput {
 }
 
 export const listFeedbacks = () => http<Feedback[]>("/feedbacks");
+/** A thumb on an answer, kept with the feedback: the question, up or down, the sheets cited. */
+export const rateAnswer = (question: string, cited: number[], up: boolean) =>
+  createFeedback({ kind: "answer", title: question, description: `${up ? "up" : "down"} cited=${cited.join(",")}` });
+
+/** The right-place measure of one type (see Sources › Mesurer le bon endroit). */
+export interface QualityMeasure {
+  type: string;
+  top_k: number;
+  passed: number;
+  total: number;
+  undated: number;
+  unlinked: number;
+  misses: string[];
+  finished_at?: string | null;
+}
+export const getQuality = () => http<{ measures: QualityMeasure[] }>("/quality");
+export const measurePlaces = (type: string) =>
+  http<{ job: number }>("/quality/places", { method: "POST", headers: headers(true), body: JSON.stringify({ type }) });
 export const createFeedback = (f: CreateFeedbackInput) =>
   http<Feedback>("/feedbacks", {
     method: "POST",

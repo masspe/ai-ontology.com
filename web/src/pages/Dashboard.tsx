@@ -12,8 +12,10 @@ import {
   getFiles,
   getOntology,
   getQueries,
+  getQuality,
   getStats,
   getStatsHistory,
+  listFeedbacks,
   listRules,
   type Rule,
   type FileRecord,
@@ -21,6 +23,8 @@ import {
   type SavedQuery,
   type Stats,
   type StatsHistory,
+  type Feedback,
+  type QualityMeasure,
 } from "../api";
 
 // ---------------------------------------------------------------------------
@@ -208,6 +212,8 @@ export default function Dashboard() {
   const [queries, setQueries] = useState<SavedQuery[]>([]);
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const [rules, setRules] = useState<Rule[]>([]);
+  const [quality, setQuality] = useState<QualityMeasure[]>([]);
+  const [thumbs, setThumbs] = useState<{ up: number; down: number }>({ up: 0, down: 0 });
   const [error, setError] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
 
@@ -215,15 +221,20 @@ export default function Dashboard() {
     let cancelled = false;
     const tick = async () => {
       try {
-        const [s, h, f, qs, o, r] = await Promise.all([
+        const [s, h, f, qs, o, r, qm, fb] = await Promise.all([
           getStats(),
           getStatsHistory(),
           getFiles(),
           getQueries().catch(() => ({ queries: [] as SavedQuery[] })),
           getOntology().catch(() => null),
           listRules().catch(() => [] as Rule[]),
+          getQuality().catch(() => ({ measures: [] as QualityMeasure[] })),
+          listFeedbacks().catch(() => [] as Feedback[]),
         ]);
         if (cancelled) return;
+        setQuality(qm.measures);
+        const answers = fb.filter((x) => x.kind === "answer");
+        setThumbs({ up: answers.filter((x) => x.description.startsWith("up")).length, down: answers.filter((x) => x.description.startsWith("down")).length });
         setStats(s);
         setHistory(h);
         setFiles(f.files);
@@ -393,6 +404,27 @@ export default function Dashboard() {
               ))}
             </ul>
           )}
+        </Card>
+
+        <Card title={t("Qualité des réponses")} actions={<Link to="/sources" className="btn-ghost-link">{t("Mesurer")}</Link>}>
+          {quality.length === 0 ? (
+            <div className="empty">{t("Aucune mesure encore : Sources › un mapping › « Mesurer le bon endroit ».")}</div>
+          ) : (
+            <ul className="plain-list">
+              {quality.map((m) => (
+                <li key={m.type}>
+                  <strong>{m.type}</strong>{" "}
+                  {t("{p} sur {n} au bon endroit ({pct} %)", { p: m.passed, n: m.total, pct: m.total ? Math.round((100 * m.passed) / m.total) : 0 })}
+                  {m.undated + m.unlinked > 0 && <span className="muted"> · {t("{u} sans date, {l} sans lien, non mesurées", { u: m.undated, l: m.unlinked })}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted" style={{ marginTop: 8 }}>
+            {thumbs.up + thumbs.down === 0
+              ? t("Aucune réponse notée encore (👍 👎 sous chaque réponse).")
+              : t("{u} réponses jugées utiles sur {n} notées.", { u: thumbs.up, n: thumbs.up + thumbs.down })}
+          </p>
         </Card>
 
         <Card title={t("Règles")} actions={<Link to="/rules" className="btn-ghost-link">{t("Gérer")}</Link>}>

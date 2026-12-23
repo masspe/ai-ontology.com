@@ -310,6 +310,21 @@ const SPEC_JSON: &str = r##"{
                     "responses": { "200": { "description": "Array of snapshots" } }
                 }
             },
+            "/quality": {
+                "get": {
+                    "summary": "The last right-place measure of each type (passed / total, undated, unlinked, misses)",
+                    "tags": ["meta"],
+                    "responses": { "200": { "description": "{ measures: [...] }" } }
+                }
+            },
+            "/quality/places": {
+                "post": {
+                    "summary": "Measure a type: each dated sheet that names things is asked against the older sheets only; passes when a top result names one of the same things (administrators; a job)",
+                    "tags": ["meta"],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "type": { "type": "string" }, "top_k": { "type": "integer", "default": 3 } }, "required": ["type"] } } } },
+                    "responses": { "202": { "description": "{ job }" }, "400": { "description": "Unknown type, or a measure of it already running" } }
+                }
+            },
             "/metrics": {
                 "get": {
                     "summary": "Prometheus text metrics",

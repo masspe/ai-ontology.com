@@ -67,6 +67,10 @@ pub struct RetrievalRequest {
     /// most recent (`date`). Never over relevance — inside the band only.
     #[serde(default)]
     pub client: Option<String>,
+    /// Only the sheets dated before this (`YYYY-MM-DD`): what was known
+    /// on the day a case came in. An undated sheet is never "before".
+    #[serde(default)]
+    pub before: Option<String>,
 }
 
 /// Scores within this share of the best are "near-equal": the band the
@@ -147,6 +151,7 @@ impl Default for RetrievalRequest {
             extra_context: None,
             exclude_inferences: false,
             client: None,
+            before: None,
         }
     }
 }
@@ -331,6 +336,14 @@ impl HybridIndex {
         }
     }
 
+    /// The sheet's `date` property, as the sync writes it (`YYYY-MM-DD`).
+    fn date_of(&self, id: ConceptId) -> Option<String> {
+        match self.graph.get_concept(id).ok()?.properties.get("date") {
+            Some(ontology_graph::PropertyValue::Text(t)) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
     pub fn rank(&self, req: &RetrievalRequest) -> Vec<ScoredConcept> {
         let lex_w = req.lexical_weight.clamp(0.0, 1.0);
         let vec_w = 1.0 - lex_w;
@@ -400,6 +413,9 @@ impl HybridIndex {
         // No positive evidence is no hit: an empty query embeds to the zero
         // vector and matches no term, which must not surface the whole
         // corpus at score 0 (and a negative cosine is noise, not a match).
+        if let Some(before) = &req.before {
+            out.retain(|s| self.date_of(s.id).is_some_and(|d| d < *before));
+        }
         let floor = out.iter().map(|s| s.score).fold(0f32, f32::max) * RELEVANCE_RATIO;
         // A sheet the query names exactly (`db660`, `sdba`, `msdb.sdba`)
         // is the answer whatever its text scored: above everything, and
@@ -440,16 +456,7 @@ impl HybridIndex {
                             .outgoing(s.id)
                             .iter()
                             .any(|r| client.contains(&r.target));
-                    let date = self
-                        .graph
-                        .get_concept(s.id)
-                        .ok()
-                        .and_then(|c| match c.properties.get("date") {
-                            Some(ontology_graph::PropertyValue::Text(t)) => Some(t.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    (s.id, (same, date))
+                    (s.id, (same, self.date_of(s.id).unwrap_or_default()))
                 })
                 .collect();
             out[..n].sort_by(|a, b| {

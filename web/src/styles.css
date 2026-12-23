@@ -474,6 +474,8 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px
 .turn { margin-bottom: 16px; }
 .turn-question { margin: 0 0 6px; font-weight: 500; }
 .turn-question::before { content: "› "; color: var(--muted); }
+.turn-rate { display: flex; gap: 4px; align-items: center; margin: 2px 0 8px; font-size: 13px; }
+.turn-rate .btn-ghost { padding: 0 6px; }
 .related { font-size: 13px; margin: 4px 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .related-link { padding: 2px 8px; color: var(--accent); }
 

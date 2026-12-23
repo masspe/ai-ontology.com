@@ -922,3 +922,38 @@ fn inside_the_score_band_the_client_comes_first_then_the_most_recent() {
     r.query = "Note B yarn looped with needles".into();
     assert_eq!(ranked_ids(&idx, &r)[0], mid);
 }
+
+/// `before` keeps what was known on a day: the older dated sheets only.
+#[test]
+fn before_keeps_only_the_sheets_dated_earlier() {
+    let g = OntologyGraph::with_arc(ontology());
+    let note = |name: &str, date: Option<&str>| {
+        let mut c =
+            Concept::new(ConceptId(0), "Topic", name).with_description("yarn looped with needles");
+        if let Some(d) = date {
+            c = c.with_property("date", PropertyValue::Text(d.into()));
+        }
+        g.upsert_concept(c).unwrap()
+    };
+    let old = note("Note A", Some("2016-01-01"));
+    let mid = note("Note B", Some("2019-06-01"));
+    let new = note("Note C", Some("2024-05-03"));
+    let undated = note("Note D", None);
+    let idx = HybridIndex::new(g.clone(), Arc::new(HashEmbedder::new(64)));
+    idx.reindex_all();
+    let mut r = req("yarn looped with needles");
+    r.lexical_weight = 1.0;
+    r.top_k = 6;
+    assert_eq!(ranked_ids(&idx, &r).len(), 4);
+    r.before = Some("2019-06-01".into());
+    assert_eq!(
+        ranked_ids(&idx, &r),
+        vec![old],
+        "strictly before, never the undated"
+    );
+    r.before = Some("2030-01-01".into());
+    let all = ranked_ids(&idx, &r);
+    assert!(all.contains(&new) && all.contains(&mid) && !all.contains(&undated));
+    r.before = Some("2000-01-01".into());
+    assert!(ranked_ids(&idx, &r).is_empty());
+}

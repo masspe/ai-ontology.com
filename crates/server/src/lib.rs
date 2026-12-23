@@ -30,6 +30,7 @@ mod ingest_review;
 pub mod jobs;
 pub mod oidc;
 mod openapi;
+pub mod quality;
 pub mod secrets;
 pub mod sources;
 pub mod vectors;
@@ -1290,6 +1291,8 @@ fn build_router_inner(state: AppState, cfg: RouterConfig) -> Router {
     let protected = Router::new()
         .route("/stats", get(stats))
         .route("/stats/history", get(stats_history))
+        .route("/quality", get(quality::latest))
+        .route("/quality/places", post(quality::places))
         .route("/metrics", get(metrics))
         .route("/ontology", get(get_ontology).put(put_ontology))
         .route("/ontology/generate", post(generate_ontology_handler))
@@ -3581,6 +3584,7 @@ async fn subgraph_handler(
             on_premises_domains: None,
             extra_context: None,
             client: None,
+            before: None,
             exclude_inferences: false,
             query: q.clone(),
             top_k: 8,
@@ -3859,6 +3863,7 @@ async fn run_query(
         on_premises_domains: None,
         extra_context: None,
         client: None,
+        before: None,
         exclude_inferences: !s.settings.read().ai.use_inferences,
         query: q.query.clone(),
         top_k: q.top_k,

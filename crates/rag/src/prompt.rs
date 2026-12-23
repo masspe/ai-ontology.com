@@ -370,6 +370,10 @@ impl<'a> PromptBuilder<'a> {
            `confidence`; the others are facts read from code, schemas, \
            sources, documents or data. When the answer rests on a deduction, \
            say so and give its confidence.\n\
+         - A sheet with a `date` (and a `client`, a `person`) is a trace of \
+           something that happened. When traces answer, say what happened, \
+           where (the sheets they name), how it was solved, by whom, when, \
+           and how long it took, citing each trace.\n\
          - Do not restate the ontology schema; use it only to disambiguate."
     }
 

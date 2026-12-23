@@ -245,7 +245,21 @@ property columns: id, status, client      links: client → Client
 scan columns:  content, solution
 detail query:  SELECT content, solution FROM (…same SELECT…) x WHERE id = {id}
 watermark:     date_mod (on glpi_tickets, in the SELECT)
-``` A sync reads the table by **keyset pages** of
+```
+
+**Is it pointing to the right place?** Sources › a mapping › « Mesurer le
+bon endroit » (`POST /quality/places {"type": "Ticket"}`, administrators,
+a job) takes every dated sheet of the type that names things (its
+`mentions_*` links), asks its own words with only the older sheets of the
+type as candidates (`before` on `/retrieve`: what was known on the day
+the case came in), and passes it when one of the top three names one of
+the same things. `passed / total` on the home page, with the undated and
+the unlinked counted apart and up to twenty misses by name; `GET
+/quality` serves the last measure per type. It measures the place, not
+the fix: a label that names the screen passes without saying what was
+done. The thumbs under each answer (`POST /feedbacks` with kind
+`answer`) are the measure of that, over time: « n réponses jugées utiles
+sur m notées » on the home page. A sync reads the table by **keyset pages** of
 10 000 rows — `WHERE key > last ORDER BY key`, one short statement each on
 the key's index (the watermark column first when there is one), so a
 table of any size is read and the source's timeout applies per page. A
@@ -389,6 +403,9 @@ What to know before opening a source:
   which can prepare a statement but neither ask nor approve.
 
 ### Background jobs
+
+A `quality` job is the right-place measure of one type (above); one per
+type at a time, like a sync per mapping.
 
 A sync, a re-index, anything that outlives a request runs as a **job**:
 `GET /jobs` lists them (newest first; `?active=true` for the running

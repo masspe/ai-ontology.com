@@ -889,6 +889,123 @@ async fn a_sync_links_the_sheets_its_text_names() {
     );
 }
 
+/// The gauge: a dated trace that names things is asked against the older
+/// traces only; it passes when one of them names the same thing.
+#[tokio::test]
+async fn the_right_place_gauge_measures_a_type_against_its_older_traces() {
+    let w = world("gauge").await;
+    let sid = make_source(&w).await;
+    let mid = make_mapping(&w, sid, json!({})).await;
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{sid}/mappings/{mid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        wait_job(&w, v["job"].as_u64().unwrap()).await["status"],
+        "done"
+    );
+    w.state.sources.register_test_connector(
+        "notes",
+        Arc::new(MemoryConnector::new().table(
+            "notes",
+            &["id", "when", "text"],
+            vec![
+                vec![
+                    json!("N-1"),
+                    json!("2024-01-01"),
+                    json!("Pumps delivered late"),
+                ],
+                vec![
+                    json!("N-2"),
+                    json!("2024-02-01"),
+                    json!("Pumps again; Valves fine"),
+                ],
+                vec![json!("N-3"), Value::Null, json!("Valves")],
+                vec![
+                    json!("N-4"),
+                    json!("2024-03-01"),
+                    json!("nothing named here"),
+                ],
+            ],
+        )),
+    );
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        "/sources",
+        Some(&w.admin),
+        Some(json!({ "name": "notes", "kind": "memory", "host": "db.example", "port": 1433, "user": "ro", "password": "x" })),
+    )
+    .await;
+    let nid = v["id"].as_u64().unwrap();
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{nid}/mappings"),
+        Some(&w.admin),
+        Some(json!({ "name": "notes", "from": "notes", "concept_type": "Note", "key_column": "id", "description_column": "text", "date_column": "when", "property_columns": ["id"], "relations": [] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let nmid = v["id"].as_u64().unwrap();
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{nid}/mappings/{nmid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        wait_job(&w, v["job"].as_u64().unwrap()).await["status"],
+        "done"
+    );
+
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        "/quality/places",
+        Some(&w.admin),
+        Some(json!({ "type": "Nope" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{v}");
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        "/quality/places",
+        Some(&w.admin),
+        Some(json!({ "type": "Note", "top_k": 3 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::ACCEPTED, "{v}");
+    let j = wait_job(&w, v["job"].as_u64().unwrap()).await;
+    assert_eq!(j["status"], "done", "{j}");
+    let r = &j["result"];
+    // N-1 has nothing older (miss); N-2 finds N-1 through Pumps (pass);
+    // N-3 has no date; N-4 names nothing.
+    assert_eq!(
+        (r["passed"].as_u64(), r["total"].as_u64()),
+        (Some(1), Some(2)),
+        "{r}"
+    );
+    assert_eq!(
+        (r["undated"].as_u64(), r["unlinked"].as_u64()),
+        (Some(1), Some(1)),
+        "{r}"
+    );
+    assert_eq!(r["misses"], json!(["N-1"]));
+    let (st, v) = call(&w.app, "GET", "/quality", Some(&w.admin), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["measures"][0]["type"], "Note", "{v}");
+    assert_eq!(v["measures"][0]["passed"], 1);
+    assert!(v["measures"][0]["finished_at"].is_string());
+}
+
 /// A sheet about to be cited brings its detail rows from the source, live:
 /// the mapping's detail query, bound with the sheet's name or properties.
 #[tokio::test]

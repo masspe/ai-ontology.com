@@ -33,6 +33,7 @@ import {
   runMapping,
   testSource,
   tryNamedQuery,
+  measurePlaces,
   updateMapping,
   updateNamedQuery,
   updateSource,
@@ -904,6 +905,8 @@ export default function Sources() {
                                 items={[
                                   { label: t("Voir les fiches"), onClick: () => navigate(`/concepts?type=${encodeURIComponent(m.concept_type)}`) },
                                   { label: t("Modifier"), onClick: () => setMappingFor({ source: selected, mapping: m }) },
+                                  // The gauge of this type: a job; the result on the home page.
+                                  { label: t("Mesurer le bon endroit"), onClick: () => void run(() => measurePlaces(m.concept_type), t("Mesure lancée : le résultat s'affiche sur l'accueil.")) },
                                   // A schedule set to manual without the form: for a mapping failing while its SELECT is fixed.
                                   ...(m.schedule_minutes > 0
                                     ? [{ label: t("Mettre en pause"), onClick: () => void run(() => updateMapping(selected.id, m.id, { schedule_minutes: 0 }), t("Mapping en pause : synchronisation manuelle.")) }]

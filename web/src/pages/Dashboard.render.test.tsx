@@ -23,6 +23,8 @@ vi.mock("../api", async () => {
     getQueries: vi.fn(),
     getOntology: vi.fn(),
     listRules: vi.fn(),
+    getQuality: vi.fn(),
+    listFeedbacks: vi.fn(),
   };
 });
 
@@ -35,6 +37,8 @@ const mocked = api as unknown as {
   getQueries: ReturnType<typeof vi.fn>;
   getOntology: ReturnType<typeof vi.fn>;
   listRules: ReturnType<typeof vi.fn>;
+  getQuality: ReturnType<typeof vi.fn>;
+  listFeedbacks: ReturnType<typeof vi.fn>;
 };
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -100,6 +104,8 @@ beforeEach(() => {
   mocked.getQueries.mockResolvedValue({ queries });
   mocked.getOntology.mockResolvedValue(ontology);
   mocked.listRules.mockResolvedValue(rules);
+  mocked.getQuality.mockResolvedValue({ measures: [] });
+  mocked.listFeedbacks.mockResolvedValue([]);
 });
 
 async function loaded() {
@@ -107,6 +113,31 @@ async function loaded() {
 }
 
 describe("Accueil", () => {
+  it("tells how to get a measure and a rating when there are none", async () => {
+    renderPage(<Dashboard />);
+    await loaded();
+    const q = card("Qualité des réponses");
+    expect(q).toHaveTextContent("Aucune mesure encore");
+    expect(q).toHaveTextContent("Aucune réponse notée encore");
+  });
+
+  it("shows the right-place measures and the thumbs", async () => {
+    mocked.getQuality.mockResolvedValue({
+      measures: [{ type: "Ticket", top_k: 3, passed: 7, total: 10, undated: 2, unlinked: 1, misses: ["T-9"], finished_at: "2026-12-23T10:00:00Z" }],
+    });
+    mocked.listFeedbacks.mockResolvedValue([
+      { id: 1, kind: "answer", title: "q", description: "up cited=1" },
+      { id: 2, kind: "answer", title: "q", description: "down cited=" },
+      { id: 3, kind: "answer", title: "q", description: "up cited=2,3" },
+      { id: 4, kind: "bug", title: "x", description: "up" },
+    ]);
+    renderPage(<Dashboard />);
+    await loaded();
+    await waitFor(() => expect(card("Qualité des réponses")).toHaveTextContent("7 sur 10 au bon endroit (70 %)"));
+    expect(card("Qualité des réponses")).toHaveTextContent("2 sans date, 1 sans lien");
+    expect(card("Qualité des réponses")).toHaveTextContent("2 réponses jugées utiles sur 3 notées.");
+  });
+
   it("fills the tiles and words the subtitle from the stats", async () => {
     renderPage(<Dashboard />);
     await loaded();

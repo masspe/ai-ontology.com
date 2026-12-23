@@ -11,7 +11,7 @@ import type { AskStreamHandlers, Subgraph } from "../api";
 
 vi.mock("../api", async () => {
   const actual = await vi.importActual<typeof import("../api")>("../api");
-  return { ...actual, askStream: vi.fn() };
+  return { ...actual, askStream: vi.fn(), rateAnswer: vi.fn() };
 });
 
 import * as api from "../api";
@@ -243,6 +243,27 @@ describe("StreamingAnswer", () => {
     // The thread just left is now the related one.
     expect(screen.getByRole("button", { name: "now?" }).closest(".related")).not.toBeNull();
     window.localStorage.clear();
+  });
+
+  it("takes one thumb per answer and sends it with the question and the cited sheets", async () => {
+    window.localStorage.clear();
+    const rateAnswer = api.rateAnswer as unknown as ReturnType<typeof vi.fn>;
+    rateAnswer.mockResolvedValue({});
+    const stream = captureHandlers();
+    const { user } = renderPage(<StreamingAnswer defaultQuery="first?" />);
+    await user.click(screen.getByRole("button", { name: "Poser la question" }));
+    act(() => stream.handlers().onRetrieved?.(subgraph));
+    act(() => stream.handlers().onToken?.("One.\nCited: [#2]"));
+    act(() => stream.handlers().onEnd?.({}));
+    act(() => stream.finish());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Réponse utile" })).toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Réponse inutile" }));
+    expect(rateAnswer).toHaveBeenCalledWith("first?", [2], false);
+    expect(screen.getByText("Merci, c'est noté.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Réponse utile" })).toBeNull();
+    // A failed send is silent: the thumb stays taken.
+    rateAnswer.mockRejectedValueOnce(new Error("offline"));
+    expect(rateAnswer).toHaveBeenCalledTimes(1);
   });
 
   it("gives the question back after a failed stream", async () => {

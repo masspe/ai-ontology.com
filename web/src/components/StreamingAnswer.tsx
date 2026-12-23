@@ -8,7 +8,7 @@
 // sheets as an earlier thread is offered as « déjà demandé ».
 
 import { useEffect, useRef, useState } from "react";
-import { askStream, type Subgraph, type Turn } from "../api";
+import { askStream, rateAnswer, type Subgraph, type Turn } from "../api";
 import { t } from "../lib/i18n";
 import { loadThreads, newThreadId, relatedTurns, saveThread, type Thread, type ThreadTurn } from "../lib/threads";
 import Answer, { splitCited } from "./Answer";
@@ -135,6 +135,14 @@ export default function StreamingAnswer({ defaultQuery = "", autoAsk = false }: 
 
   const last = turns[turns.length - 1];
   const related = last ? relatedTurns(last.cited, threadId) : [];
+  // A thumb per turn, once; the server keeps it with the feedback.
+  const [rated, setRated] = useState<Record<string, "up" | "down">>({});
+  const rate = (i: number, x: ThreadTurn, up: boolean) => {
+    const key = `${threadId}-${i}`;
+    if (rated[key]) return;
+    setRated((r) => ({ ...r, [key]: up ? "up" : "down" }));
+    rateAnswer(x.question, x.cited, up).catch(() => undefined);
+  };
 
   return (
     <div className="conversation">
@@ -142,6 +150,16 @@ export default function StreamingAnswer({ defaultQuery = "", autoAsk = false }: 
         <div key={i} className="turn">
           <p className="turn-question">{x.question}</p>
           <Answer text={x.answer} concepts={x.concepts} cited={x.cited} />
+          <div className="turn-rate">
+            {rated[`${threadId}-${i}`] ? (
+              <span className="muted">{t("Merci, c'est noté.")}</span>
+            ) : (
+              <>
+                <button type="button" className="btn-ghost" aria-label={t("Réponse utile")} title={t("Réponse utile")} onClick={() => rate(i, x, true)}>👍</button>
+                <button type="button" className="btn-ghost" aria-label={t("Réponse inutile")} title={t("Réponse inutile")} onClick={() => rate(i, x, false)}>👎</button>
+              </>
+            )}
+          </div>
         </div>
       ))}
       {(asked || streaming) && (
