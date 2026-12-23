@@ -164,6 +164,26 @@ like a token (`Authorization: Bearer ok_…`); it opens the API, but not
 account management, reset or backup, which need a signed-in user. The
 `users.json` file keeps only a fingerprint and the time of last use.
 
+**Any model, through MCP.** `POST /mcp` speaks the Model Context
+Protocol over HTTP (one JSON-RPC request per POST, the answer as JSON),
+with three read-only tools: `search` (the sheets a question is about,
+one line each with its `#id`), `sheet` (one sheet, its properties and
+links), `ask` (a written answer with the `#ids` it cites and the live
+rows, one model call). The caller is an API key (`Authorization: Bearer
+ok_…`), so its clearances and its read-only scope apply, and every search
+or question is audited like the web's. A client therefore gets a few
+kilobytes of cited facts, never the database. Claude Code:
+
+```
+claude mcp add --transport http ontology https://<host>/mcp \
+  --header "Authorization: Bearer ok_…"
+```
+
+Claude Desktop and other clients with an HTTP transport take the same
+URL and header; a client that only speaks stdio goes through a small
+proxy such as `mcp-remote`. Every tool call is one POST; there is no
+session to keep and no stream to hold open.
+
 Every successful write is recorded in `/data/audit.jsonl` (one JSON line:
 time, caller, method, path, status, request identifier), and so are the
 events that matter without being writes: a sign-in and its means (password,

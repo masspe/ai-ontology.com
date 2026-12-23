@@ -413,6 +413,7 @@ pub fn is_mutating(method: &http::Method, path: &str) -> bool {
 /// is appended with its caller.
 /// POST routes that read (a query, an analysis, a probe): not writes.
 const READ_ONLY_POSTS: &[&str] = &[
+    "/mcp",
     "/retrieve",
     "/subgraph",
     "/ask",

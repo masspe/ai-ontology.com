@@ -28,6 +28,7 @@ pub mod auth;
 pub mod imports;
 mod ingest_review;
 pub mod jobs;
+pub mod mcp;
 pub mod oidc;
 mod openapi;
 pub mod quality;
@@ -1146,14 +1147,18 @@ impl VisibilityCache {
 
 /// The caller's visibility: `None` sees everything (no login configured,
 /// an administrator, the service token, an API key).
-fn visibility_for(s: &AppState, ctx: Option<&AuthContext>) -> Option<Visibility> {
+pub(crate) fn visibility_for(s: &AppState, ctx: Option<&AuthContext>) -> Option<Visibility> {
     let clearances = ctx?.clearances.as_ref()?;
     Some(s.visibility.for_clearances(&s.graph, clearances))
 }
 
 /// A sheet the caller may not see does not exist for them: a 404, the
 /// same answer as for an id that was never allocated.
-fn ensure_visible(who: Option<&Visibility>, id: ConceptId, what: &str) -> Result<(), ApiError> {
+pub(crate) fn ensure_visible(
+    who: Option<&Visibility>,
+    id: ConceptId,
+    what: &str,
+) -> Result<(), ApiError> {
     match who {
         Some(v) if !v.allows(id) => Err(ApiError::NotFound(format!("{what} {} not found", id.0))),
         _ => Ok(()),
@@ -1293,6 +1298,7 @@ fn build_router_inner(state: AppState, cfg: RouterConfig) -> Router {
         .route("/stats/history", get(stats_history))
         .route("/quality", get(quality::latest))
         .route("/quality/places", post(quality::places))
+        .route("/mcp", post(mcp::handle))
         .route("/metrics", get(metrics))
         .route("/ontology", get(get_ontology).put(put_ontology))
         .route("/ontology/generate", post(generate_ontology_handler))
@@ -3086,19 +3092,23 @@ async fn live_context(
     (!parts.is_empty()).then(|| parts.join("\n"))
 }
 
-async fn ask(
-    State(s): State<AppState>,
-    ctx: Option<axum::Extension<AuthContext>>,
-    Json(mut req): Json<ontology_rag::AskRequest>,
-) -> Result<Response, ApiError> {
-    req.retrieval.visible = visibility_for(&s, ctx.as_deref());
-    req.retrieval.on_premises_domains = on_premises_policy(&s);
+/// A question answered as `/ask` answers it — the caller's visibility,
+/// the on-premises rule, the AI switch, the live rows, the model — with
+/// the storage domains it touched, for the audit. The web route and the
+/// MCP `ask` tool both go through here.
+pub(crate) async fn answer_question(
+    s: &AppState,
+    ctx: Option<&AuthContext>,
+    mut req: ontology_rag::AskRequest,
+) -> Result<(ontology_rag::RagAnswer, Vec<String>), ApiError> {
+    req.retrieval.visible = visibility_for(s, ctx);
+    req.retrieval.on_premises_domains = on_premises_policy(s);
     req.retrieval.exclude_inferences = !s.settings.read().ai.use_inferences;
     let question = req.retrieval.query.clone();
     let unrestricted = req.retrieval.visible.is_none();
-    let lookup = sources::lookup(&s, &question, unrestricted).await;
+    let lookup = sources::lookup(s, &question, unrestricted).await;
     req.retrieval.extra_context = live_context(
-        &s,
+        s,
         &req.retrieval,
         lookup.as_ref().map(|l| l.context.clone()),
     )
@@ -3109,7 +3119,7 @@ async fn ask(
         .await
         .map_err(|e| ApiError::Llm(e.to_string()))?;
     let mut domains = domains_of(
-        &s,
+        s,
         ans.subgraph
             .concepts
             .iter()
@@ -3118,6 +3128,16 @@ async fn ask(
     if let Some(l) = &lookup {
         domains.push(format!("lookup:{}", l.query));
     }
+    Ok((ans, domains))
+}
+
+async fn ask(
+    State(s): State<AppState>,
+    ctx: Option<axum::Extension<AuthContext>>,
+    Json(req): Json<ontology_rag::AskRequest>,
+) -> Result<Response, ApiError> {
+    let question = req.retrieval.query.clone();
+    let (ans, domains) = answer_question(&s, ctx.as_deref(), req).await?;
     let mut resp = Json(ans).into_response();
     resp.extensions_mut()
         .insert(audit::AuditNote::ask(&question, &domains));
@@ -3131,7 +3151,7 @@ fn on_premises_policy(s: &AppState) -> Option<StdArc<Vec<String>>> {
 }
 
 /// The storage domains the given concept types belong to, sorted, unique.
-fn domains_of<'a>(s: &AppState, types: impl Iterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn domains_of<'a>(s: &AppState, types: impl Iterator<Item = &'a str>) -> Vec<String> {
     let onto = s.graph.ontology();
     let mut out: Vec<String> = types.map(|t| onto.ns_of_type(t).to_string()).collect();
     out.sort();

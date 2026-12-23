@@ -260,6 +260,7 @@ const ROUTES: &[(&str, &[&str])] = &[
     ("/stats/history", &["get"]),
     ("/quality", &["get"]),
     ("/quality/places", &["post"]),
+    ("/mcp", &["post"]),
     ("/metrics", &["get"]),
     ("/ontology", &["get", "put"]),
     ("/ontology/generate", &["post"]),

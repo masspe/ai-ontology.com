@@ -317,6 +317,14 @@ const SPEC_JSON: &str = r##"{
                     "responses": { "200": { "description": "{ measures: [...] }" } }
                 }
             },
+            "/mcp": {
+                "post": {
+                    "summary": "Model Context Protocol over HTTP (JSON-RPC 2.0, one request per POST): initialize, ping, tools/list, tools/call with the read-only tools search, sheet and ask; a notification is answered 202",
+                    "tags": ["meta"],
+                    "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+                    "responses": { "200": { "description": "A JSON-RPC response" }, "202": { "description": "A notification, acknowledged" } }
+                }
+            },
             "/quality/places": {
                 "post": {
                     "summary": "Measure a type: each dated sheet that names things is asked against the older sheets only; passes when a top result names one of the same things (administrators; a job)",
