@@ -245,8 +245,10 @@ describe("GraphCanvas", () => {
     widePane();
     const { rerender } = render(<GraphCanvas subgraph={sg} />);
     const edgeCount = () => document.querySelectorAll(".react-flow__edge").length;
-    await waitFor(() => expect(edgeCount()).toBe(HUB_LINKS));
-    expect(screen.getByText("hub +5")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(edgeCount()).toBe(HUB_LINKS);
+      expect(screen.getByText("hub +5")).toBeInTheDocument();
+    });
     // The leaf at the far end keeps its node; only its link is folded.
     expect(node(extra + 1)).toBeInTheDocument();
     expect(screen.queryByTestId(`rf__edge-r${extra}`)).toBeNull();
@@ -254,8 +256,8 @@ describe("GraphCanvas", () => {
     await waitFor(() => {
       expect(edgeCount()).toBe(extra);
       expect(edge(extra)).toHaveClass("gv-focus");
+      expect(screen.getByText("hub")).toBeInTheDocument();
     });
-    expect(screen.getByText("hub")).toBeInTheDocument();
     // Selecting a leaf shows its one folded link too, on top of the hub's visible ones.
     rerender(<GraphCanvas subgraph={sg} selectedNodeId={String(extra + 1)} />);
     await waitFor(() => {

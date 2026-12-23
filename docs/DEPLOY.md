@@ -205,7 +205,15 @@ so a running sync never blocks a question. A full sync marks the sheets
 the source no longer has as `stale: true` (nothing is deleted); with a
 **watermark column** (an updated-at or an increasing id) a sync reads only
 the rows past the last value seen. Each sheet carries `source =
-"<source>/<mapping>"`. A sync reads the table by **keyset pages** of
+"<source>/<mapping>"`. When the run is over, the text of the sheets it
+wrote (description and text properties) is scanned for the names the
+graph knows — a screen code, a program file, a table or field by its
+last part, a client, a person — and a `mentions_<type>_<type>` link is
+written to each sheet named, no model involved; a name that could mean
+two sheets links neither. The link carries `count` (how many times) and
+a weight that also drops with how many sheets of the type name the same
+target, so a table every ticket mentions does not crowd the walk from a
+ticket. The report says `mentions`. A sync reads the table by **keyset pages** of
 10 000 rows — `WHERE key > last ORDER BY key`, one short statement each on
 the key's index (the watermark column first when there is one), so a
 table of any size is read and the source's timeout applies per page. A

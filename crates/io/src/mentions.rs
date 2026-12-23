@@ -11,12 +11,16 @@
 //! names the graph already knows — a screen code, a program path, a
 //! table. The linker reads the text of the sheets of some types, finds
 //! those names word by word, and writes `mentions_<source>_<target>`
-//! links weighted by the number of times the name occurs. A ticket is
-//! then one hop from the programs it talks about, and a question about
-//! a program reaches the pages that mention it.
+//! links weighted by the number of times the name occurs and by how rare
+//! the named sheet is among the texts (a table every ticket names weighs
+//! little, so the walk from a ticket reaches the specific sheets first).
+//! A ticket is then one hop from the programs it talks about, and a
+//! question about a program reaches the pages that mention it. A sync
+//! runs it on the sheets it wrote; `link-mentions` runs it on whole types.
 
+use ahash::AHashMap;
 use async_trait::async_trait;
-use ontology_graph::{Cardinality, Concept, OntologyGraph, PropertyValue, RelationType};
+use ontology_graph::{Cardinality, Concept, ConceptId, OntologyGraph, PropertyValue, RelationType};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::ingest::{IngestError, Source};
@@ -25,9 +29,13 @@ use crate::record::Record;
 /// Shorter words are too common to be a name (`ca`, `gl`, `id`).
 const MIN_WORD: usize = 4;
 
+/// The sheets a text names, `(type, name)`, with how many times each.
+pub type Hits = BTreeMap<(String, String), u32>;
+
 /// The names worth finding, lower-cased, with their aliases: a program
-/// `gl/w-gl100.w` is also written `w-gl100.w` and `w-gl100`. An alias
-/// that could mean two sheets means none.
+/// `gl/w-gl100.w` is also written `w-gl100.w` and `w-gl100`, a table
+/// `appdb.orders` is written `orders`. An alias that could mean two
+/// sheets means none.
 #[derive(Debug, Default)]
 pub struct MentionIndex {
     names: HashMap<String, (String, String)>,
@@ -61,6 +69,10 @@ impl MentionIndex {
                     if let Some((stem, _)) = file.rsplit_once('.') {
                         add(stem.to_string(), ty, &c.name);
                     }
+                } else if let Some((_, last)) = lower.rsplit_once('.') {
+                    // `db.table` and `db.table.field`: the last part is how
+                    // people write it. Shared across tables → ambiguous → none.
+                    add(last.to_string(), ty, &c.name);
                 }
             }
         }
@@ -76,8 +88,8 @@ impl MentionIndex {
     }
 
     /// The sheets `text` names, with how many times each.
-    pub fn find(&self, text: &str) -> BTreeMap<(String, String), u32> {
-        let mut out: BTreeMap<(String, String), u32> = BTreeMap::new();
+    pub fn find(&self, text: &str) -> Hits {
+        let mut out: Hits = BTreeMap::new();
         for word in words(text) {
             if let Some(hit) = self.names.get(&word) {
                 *out.entry(hit.clone()).or_insert(0) += 1;
@@ -104,6 +116,14 @@ pub fn relation_name(source_type: &str, target_type: &str) -> String {
     )
 }
 
+/// A link's weight: how often the sheet names the target, times how rare
+/// the target is among the `total` sheets of the source type — a thing
+/// named by a third of them (`df`) weighs a quarter of one named once, so
+/// the walk reaches the specific sheets before the hub's crowd.
+pub fn mention_weight(count: u32, total: usize, df: usize) -> f32 {
+    count as f32 * (1.0 + total as f32 / (1 + df) as f32).ln()
+}
+
 /// What the linker found.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MentionReport {
@@ -112,13 +132,14 @@ pub struct MentionReport {
     pub targets: usize,
 }
 
-/// The `mentions_*` links of the sheets of `from` types to the sheets of
-/// `to` types, read from their description and text properties.
+/// The `mentions_*` links of some sheets to the sheets of `to` types,
+/// read from their description and text properties.
 pub struct MentionSource {
     records: VecDeque<Record>,
 }
 
 impl MentionSource {
+    /// Every sheet of the `from` types.
     pub fn from_graph(
         graph: &OntologyGraph,
         from: &[String],
@@ -126,44 +147,124 @@ impl MentionSource {
     ) -> (Self, MentionReport) {
         let index = MentionIndex::from_graph(graph, to);
         let mut records = VecDeque::new();
-        let mut declared: HashSet<(String, String)> = HashSet::new();
         let mut report = MentionReport::default();
         let mut targets: HashSet<(String, String)> = HashSet::new();
         for src_ty in from {
-            for c in graph.concepts_of_type(src_ty, false) {
-                report.scanned += 1;
-                let hits = index.find(&text_of(&c));
-                for ((ty, name), count) in hits {
-                    if ty == c.concept_type && name == c.name {
-                        continue;
-                    }
-                    let rel = relation_name(src_ty, &ty);
-                    if declared.insert((src_ty.clone(), ty.clone())) {
-                        records.push_back(Record::RelationTypeDecl(RelationType {
-                            name: rel.clone(),
-                            domain: src_ty.clone(),
-                            range: ty.clone(),
-                            cardinality: Cardinality::ManyToMany,
-                            description: "mentions".into(),
-                            ..Default::default()
-                        }));
-                    }
-                    targets.insert((ty.clone(), name.clone()));
-                    report.links += 1;
-                    records.push_back(Record::NamedRelation {
-                        relation_type: rel,
-                        source_type: src_ty.clone(),
-                        source_name: c.name.clone(),
-                        target_type: ty,
-                        target_name: name,
-                        weight: count as f32,
-                        properties: Default::default(),
-                    });
-                }
-            }
+            let sheets = graph.concepts_of_type(src_ty, false);
+            Self::scan(
+                graph,
+                &index,
+                src_ty,
+                &sheets,
+                &mut records,
+                &mut report,
+                &mut targets,
+            );
         }
         report.targets = targets.len();
         (Self { records }, report)
+    }
+
+    /// The sheets of one type named in `names` — what a sync just wrote.
+    pub fn for_sheets(
+        graph: &OntologyGraph,
+        src_ty: &str,
+        names: &[String],
+        to: &[String],
+    ) -> (Self, MentionReport) {
+        let index = MentionIndex::from_graph(graph, to);
+        let mut records = VecDeque::new();
+        let mut report = MentionReport::default();
+        let mut targets: HashSet<(String, String)> = HashSet::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        let sheets: Vec<Concept> = names
+            .iter()
+            .filter(|n| seen.insert(n.as_str()))
+            .filter_map(|n| graph.find_by_name(src_ty, n))
+            .filter_map(|id| graph.get_concept(id).ok())
+            .collect();
+        Self::scan(
+            graph,
+            &index,
+            src_ty,
+            &sheets,
+            &mut records,
+            &mut report,
+            &mut targets,
+        );
+        report.targets = targets.len();
+        (Self { records }, report)
+    }
+
+    fn scan(
+        graph: &OntologyGraph,
+        index: &MentionIndex,
+        src_ty: &str,
+        sheets: &[Concept],
+        records: &mut VecDeque<Record>,
+        report: &mut MentionReport,
+        targets: &mut HashSet<(String, String)>,
+    ) {
+        // Hits first, so the weights see how many sheets name each target:
+        // the ones linked before this pass plus the ones found in it.
+        let mut hits: Vec<(&Concept, Hits)> = Vec::new();
+        let mut found: HashMap<(String, String), usize> = HashMap::new();
+        for c in sheets {
+            report.scanned += 1;
+            let mut h = index.find(&text_of(c));
+            h.retain(|(ty, name), _| !(ty == &c.concept_type && name == &c.name));
+            for key in h.keys() {
+                *found.entry(key.clone()).or_insert(0) += 1;
+            }
+            hits.push((c, h));
+        }
+        let total = graph.concepts_of_type(src_ty, false).len().max(1);
+        let scanned: HashSet<ConceptId> = sheets.iter().map(|c| c.id).collect();
+        let mut df: HashMap<(String, String), usize> = HashMap::new();
+        for (key, new) in &found {
+            let rel = relation_name(src_ty, &key.0);
+            let before = graph
+                .find_by_name(&key.0, &key.1)
+                .map(|id| {
+                    graph
+                        .incoming_typed(id, std::slice::from_ref(&rel))
+                        .iter()
+                        .filter(|r| !scanned.contains(&r.source))
+                        .count()
+                })
+                .unwrap_or(0);
+            df.insert(key.clone(), before + new);
+        }
+        let mut declared: HashSet<String> = HashSet::new();
+        for (c, h) in hits {
+            for ((ty, name), count) in h {
+                let rel = relation_name(src_ty, &ty);
+                if declared.insert(ty.clone()) {
+                    records.push_back(Record::RelationTypeDecl(RelationType {
+                        name: rel.clone(),
+                        domain: src_ty.to_string(),
+                        range: ty.clone(),
+                        cardinality: Cardinality::ManyToMany,
+                        description: "mentions".into(),
+                        ..Default::default()
+                    }));
+                }
+                let key = (ty.clone(), name.clone());
+                targets.insert(key.clone());
+                report.links += 1;
+                let mut properties: AHashMap<String, PropertyValue> = AHashMap::new();
+                properties.insert("count".into(), PropertyValue::Number(f64::from(count)));
+                records.push_back(Record::NamedRelation {
+                    relation_type: rel,
+                    source_type: src_ty.to_string(),
+                    source_name: c.name.clone(),
+                    target_type: ty,
+                    target_name: name,
+                    weight: mention_weight(count, total, df.get(&key).copied().unwrap_or(1)),
+                    properties,
+                });
+            }
+        }
     }
 }
 
@@ -205,6 +306,16 @@ mod tests {
                 "fin"
             ]
         );
+    }
+
+    #[test]
+    fn a_rare_target_weighs_more_than_a_hub_and_counts_multiply() {
+        let rare = mention_weight(1, 1000, 1);
+        let hub = mention_weight(1, 1000, 330);
+        assert!(rare > 3.0 * hub, "{rare} vs {hub}");
+        assert!((mention_weight(2, 1000, 1) - 2.0 * rare).abs() < 1e-5);
+        // A lone sheet naming a lone target: still above zero.
+        assert!(mention_weight(1, 1, 1) > 0.0);
     }
 
     #[test]

@@ -769,6 +769,98 @@ impl Store for CancelMidSync {
 /// every sheet with its link, in the store as in memory — nothing is
 /// marked stale, the watermark stays where it was, a cancel is not a
 /// failure of the source; and the next sync finishes the work.
+/// The text of a synced sheet names sheets the graph knows: the sync
+/// writes the `mentions_*` links itself, weighted by count and rarity.
+#[tokio::test]
+async fn a_sync_links_the_sheets_its_text_names() {
+    let w = world("mentions").await;
+    let sid = make_source(&w).await;
+    let mid = make_mapping(&w, sid, json!({})).await;
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{sid}/mappings/{mid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    let j = wait_job(&w, v["job"].as_u64().unwrap()).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(j["result"]["mentions"], 0, "nothing names an order yet");
+
+    // Notes about the orders, by the orders' names.
+    w.state.sources.register_test_connector(
+        "notes",
+        Arc::new(MemoryConnector::new().table(
+            "notes",
+            &["id", "text"],
+            vec![
+                vec![json!("N-1"), json!("Pumps delivered late")],
+                vec![json!("N-2"), json!("Pumps again; Valves fine")],
+            ],
+        )),
+    );
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        "/sources",
+        Some(&w.admin),
+        Some(json!({ "name": "notes", "kind": "memory", "host": "db.example", "port": 1433, "user": "ro", "password": "x" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let nid = v["id"].as_u64().unwrap();
+    let (st, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{nid}/mappings"),
+        Some(&w.admin),
+        Some(json!({
+            "name": "notes", "from": "notes", "concept_type": "Note", "key_column": "id",
+            "description_column": "text", "property_columns": [], "relations": []
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    let nmid = v["id"].as_u64().unwrap();
+    let (_, v) = call(
+        &w.app,
+        "POST",
+        &format!("/sources/{nid}/mappings/{nmid}/run"),
+        Some(&w.admin),
+        None,
+    )
+    .await;
+    let j = wait_job(&w, v["job"].as_u64().unwrap()).await;
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(j["result"]["mentions"], 3, "{j}");
+
+    let g = &w.state.graph;
+    let n2 = g.find_by_name("Note", "N-2").unwrap();
+    let pumps = g.find_by_name("Order", "Pumps").unwrap();
+    let valves = g.find_by_name("Order", "Valves").unwrap();
+    let to_pumps = g
+        .relation_between(n2, pumps, "mentions_note_order")
+        .map(|r| g.get_relation(r).unwrap())
+        .expect("note → Pumps");
+    let to_valves = g
+        .relation_between(n2, valves, "mentions_note_order")
+        .map(|r| g.get_relation(r).unwrap())
+        .expect("note → Valves");
+    // Pumps is named by both notes, Valves by one: the rarer link weighs more.
+    assert!(
+        to_valves.weight > to_pumps.weight,
+        "{to_valves:?} {to_pumps:?}"
+    );
+    assert_eq!(
+        to_pumps.properties["origin"],
+        ontology_graph::PropertyValue::Text("sync".into())
+    );
+    // A note never names a note: the synced type is not a target.
+    let n1 = g.find_by_name("Note", "N-1").unwrap();
+    assert!(g.relation_between(n1, n2, "mentions_note_note").is_none());
+}
+
 #[tokio::test]
 async fn a_sync_cancelled_mid_run_keeps_whole_batches_and_the_next_one_finishes() {
     let store = Arc::new(CancelMidSync {

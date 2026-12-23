@@ -96,11 +96,23 @@ async fn a_text_is_linked_to_the_sheets_it_names_with_counts_and_aliases() {
     let rid = graph
         .relation_between(ticket, gl100, "mentions_document_screen")
         .expect("ticket → screen");
-    assert_eq!(graph.get_relation(rid).unwrap().weight, 2.0, "GL100 twice");
+    let twice = graph.get_relation(rid).unwrap();
+    assert_eq!(
+        twice.properties["count"],
+        PropertyValue::Number(2.0),
+        "GL100 twice"
+    );
     let prog = graph.find_by_name("Program", "gl/b-gl100.w").unwrap();
-    assert!(graph
+    let once = graph
         .relation_between(ticket, prog, "mentions_document_program")
-        .is_some());
+        .map(|r| graph.get_relation(r).unwrap())
+        .expect("ticket → program");
+    assert_eq!(once.properties["count"], PropertyValue::Number(1.0));
+    // Both named by one document of two: the count is the only difference.
+    assert!(
+        (twice.weight - 2.0 * once.weight).abs() < 1e-5,
+        "{twice:?} {once:?}"
+    );
     let emp = graph.find_by_name("Table", "appdb.emp").unwrap();
     assert!(graph
         .relation_between(ticket, emp, "mentions_document_table")
@@ -135,4 +147,69 @@ fn short_names_are_not_indexed() {
     let index = MentionIndex::from_graph(&graph, &["Nothing".into()]);
     assert!(index.is_empty());
     assert_eq!(index.len(), 0);
+}
+
+/// A table every text names is a hub: its links weigh less than the link
+/// to the one screen a single text names, so the walk from a text reaches
+/// the specific sheet first. Dotted names are found by their last part.
+#[tokio::test]
+async fn a_hub_weighs_less_than_a_rare_target_and_a_sync_scans_only_its_sheets() {
+    let graph = OntologyGraph::with_arc(Ontology::new());
+    let store = FlakyStore::new();
+    let mut src = VecSource(VecDeque::from(vec![
+        ty("Screen", &[]),
+        ty("Table", &[]),
+        ty("Note", &[]),
+        sheet("Screen", "gl100", "Grand livre", None),
+        sheet("Table", "appdb.orders", "Commandes", None),
+        sheet("Note", "N-1", "orders bloquées dans gl100", None),
+        sheet("Note", "N-2", "orders en retard", None),
+        sheet("Note", "N-3", "orders livrées", None),
+        sheet("Note", "N-4", "orders annulées", None),
+    ]));
+    ingest_records_with(&mut src, &graph, Some(&store), MERGE)
+        .await
+        .unwrap();
+    let to = ["Screen".to_string(), "Table".to_string()];
+
+    // The sync's entry point: the sheets it just wrote, by name, once each.
+    let names: Vec<String> = ["N-1", "N-2", "N-3", "N-4", "N-4", "nope"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (mut src, report) = MentionSource::for_sheets(&graph, "Note", &names, &to);
+    assert_eq!(
+        (report.scanned, report.links, report.targets),
+        (4, 5, 2),
+        "{report:?}"
+    );
+    let stats = ingest_records_with(&mut src, &graph, Some(&store), MERGE)
+        .await
+        .unwrap();
+    assert_eq!(stats.relations, 5, "{stats:?}");
+
+    let n1 = graph.find_by_name("Note", "N-1").unwrap();
+    let orders = graph.find_by_name("Table", "appdb.orders").unwrap();
+    let gl100 = graph.find_by_name("Screen", "gl100").unwrap();
+    let hub = graph
+        .relation_between(n1, orders, "mentions_note_table")
+        .map(|r| graph.get_relation(r).unwrap())
+        .expect("`orders` names appdb.orders");
+    let rare = graph
+        .relation_between(n1, gl100, "mentions_note_screen")
+        .map(|r| graph.get_relation(r).unwrap())
+        .unwrap();
+    assert!(rare.weight > 1.5 * hub.weight, "{rare:?} vs {hub:?}");
+    assert_eq!(hub.properties["count"], PropertyValue::Number(1.0));
+
+    // One sheet again, later: the weights see the links the others already
+    // have, so nothing changes and nothing is written.
+    let written = store.records_written();
+    let (mut src, report) = MentionSource::for_sheets(&graph, "Note", &["N-1".to_string()], &to);
+    assert_eq!(report.scanned, 1);
+    let stats = ingest_records_with(&mut src, &graph, Some(&store), MERGE)
+        .await
+        .unwrap();
+    assert_eq!((stats.relations, stats.updated), (0, 0), "{stats:?}");
+    assert_eq!(store.records_written(), written);
 }

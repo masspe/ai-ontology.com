@@ -65,6 +65,7 @@ export const pagesB: Record<string, string> = {
   "Aucun index ne commence par cette colonne : chaque synchronisation parcourra toute la table.": "No index starts with this column: every sync will scan the whole table.",
   "Une ligne par année ou par société ? Faites une fiche par entité (Table or SELECT : « SELECT DISTINCT … ») et une requête nommée pour les valeurs de l'année : le graphe garde ce qui se cherche, la base répond pour le reste.": "One row per year or per company? Make one sheet per entity (Table or SELECT: “SELECT DISTINCT …”) and a named query for the year's values: the graph keeps what is searched for, the database answers the rest.",
   "{n} doublons fusionnés (même clé lue deux fois)": "{n} duplicates merged (the same key read twice)",
+  "{n} mentions reliées aux fiches nommées dans le texte": "{n} mentions linked to the sheets the text names",
   "{rows} lignes lues : {n} fiches créées, {u} mises à jour, {s} inchangées, {k} liens": "{rows} rows read: {n} sheets created, {u} updated, {s} unchanged, {k} links",
   "{n} lignes sans clé ignorées": "{n} rows without a key skipped",
   "Arrêtée": "Stopped",

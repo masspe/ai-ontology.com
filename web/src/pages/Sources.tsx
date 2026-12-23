@@ -133,7 +133,7 @@ function SyncStatus({ m }: { m: MappingSpec }) {
   if (!m.last_run_at) return <span className="badge">○ {t("jamais")}</span>;
   const when = m.last_run_at.slice(0, 16).replace("T", " ");
   if (m.last_status === "ok") {
-    const r = (m.last_report ?? {}) as { rows?: number; sheets_new?: number; sheets_updated?: number; unchanged?: number; skipped?: number; links?: number; duplicates?: number };
+    const r = (m.last_report ?? {}) as { rows?: number; sheets_new?: number; sheets_updated?: number; unchanged?: number; skipped?: number; links?: number; duplicates?: number; mentions?: number };
     return (
       <span>
         <span className="badge badge-success">✓ OK</span> {when}
@@ -147,6 +147,7 @@ function SyncStatus({ m }: { m: MappingSpec }) {
           })}
           {r.skipped ? ` · ${t("{n} lignes sans clé ignorées", { n: r.skipped })}` : ""}
           {r.duplicates ? ` · ${t("{n} doublons fusionnés (même clé lue deux fois)", { n: r.duplicates })}` : ""}
+          {r.mentions ? ` · ${t("{n} mentions reliées aux fiches nommées dans le texte", { n: r.mentions })}` : ""}
         </div>
       </span>
     );

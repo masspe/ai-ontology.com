@@ -35,7 +35,7 @@ use ontology_io::connect::{
     ColumnInfo, ConnectError, Connector, CsvConnector, Mapping as RowMapping,
     Query as ConnectorQuery, ResultSet, RowSource, TableInfo,
 };
-use ontology_io::{ingest_records_with, IngestOptions};
+use ontology_io::{ingest_records_with, IngestOptions, MentionSource};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -911,6 +911,9 @@ pub struct SyncReport {
     pub stale_marked: usize,
     /// Rows merged into a sheet of the same key read before.
     pub duplicates: usize,
+    /// `mentions_*` links written from the synced sheets' text to the
+    /// sheets it names (screens, programs, tables, people, …).
+    pub mentions: usize,
     pub truncated: bool,
     pub watermark: Option<Value>,
 }
@@ -1057,6 +1060,41 @@ pub async fn sync(
     }
     report.watermark = best;
 
+    // The text of the sheets just written names things the graph knows:
+    // link them, deterministically, no model. Every other type is a
+    // candidate; the sheet's own type is not (a label naming a label is
+    // noise).
+    let to: Vec<String> = state
+        .graph
+        .ontology()
+        .concept_types
+        .keys()
+        .filter(|t| **t != mapping.concept_type)
+        .cloned()
+        .collect();
+    let (mut mentions, found) =
+        MentionSource::for_sheets(&state.graph, &mapping.concept_type, &seen, &to);
+    if found.links > 0 {
+        let _w = state.writer.lock().await;
+        ingest_records_with(
+            &mut mentions,
+            &state.graph,
+            Some(state.store.as_ref()),
+            IngestOptions {
+                upsert: true,
+                origin: Some("sync"),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    report.mentions = found.links;
+    log(format!(
+        "mentions: {} sheets read, {} links to {} sheets",
+        found.scanned, found.links, found.targets
+    ));
+
     // A full sync: what the source no longer has is stale, not deleted.
     if !incremental {
         let seen_set: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
@@ -1096,11 +1134,12 @@ pub async fn sync(
     }
 
     log(format!(
-        "done: {} new, {} updated, {} unchanged, {} links, {} stale, {} duplicates merged",
+        "done: {} new, {} updated, {} unchanged, {} links, {} mentions, {} stale, {} duplicates merged",
         report.sheets_new,
         report.sheets_updated,
         report.unchanged,
         report.links,
+        report.mentions,
         report.stale_marked,
         report.duplicates
     ));

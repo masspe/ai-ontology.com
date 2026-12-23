@@ -61,7 +61,7 @@ pub use ingest::{
 };
 pub use jsonl::{JsonlSink, JsonlSource};
 pub use lang::{detect_language, LangTag};
-pub use mentions::{MentionIndex, MentionReport, MentionSource};
+pub use mentions::{mention_weight, MentionIndex, MentionReport, MentionSource};
 pub use proposal::{
     ApplyDecision, ApplyOutcome, ApplyReport, ConflictInfo, ConflictKind, DecisionAction,
     OntologyProposal, ProposalAction, ProposalConcept, ProposalConceptType, ProposalRelation,
